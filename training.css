@@ -8,3 +8,16 @@
 .training-question-form{font-size:11px;color:#7b8d68;line-height:1.7;padding-top:18px}
 .training-registration{margin:23px 0;padding:22px;border:1px solid #d6e0c9;background:#f0f4e9;border-radius:8px}.training-registration-heading{display:flex;align-items:center;justify-content:space-between;gap:15px;margin-bottom:16px}.training-registration h4{font-size:20px;font-weight:500;letter-spacing:-.4px;color:#566e43;margin:8px 0 0}.training-registration-select{display:flex;flex-direction:column;gap:8px;font-size:10px;color:#7c8b6d;margin-bottom:14px}.training-registration select{width:100%;background:#fafbf5;border:1px solid #cfdcc0;color:#4e673c;padding:12px;border-radius:5px;font:12px var(--sans),sans-serif}.training-registration-info{font-size:11px;line-height:1.9;color:#748764;margin-top:16px}.training-registration-info p{margin:6px 0}.training-registration-info strong{font-weight:550;color:#546e41}.training-registration-info a{text-decoration:underline;text-underline-offset:3px}.training-registration-info .notice{margin-bottom:12px}.training-registration>.tiny-note{margin-top:14px}
 @media(max-width:750px){.training-registration{padding:17px}.training-registration-heading{align-items:flex-start}.training-registration h4{font-size:18px}.training-registration select{font-size:11px}}
+/* Thematic practice: the setup map and review badges appear outside live play. */
+.training-topic-charts { display:grid; grid-template-columns:minmax(0,1fr) minmax(0,1fr); gap:24px; margin:22px 0 12px; }
+.training-topic-charts-single { grid-template-columns:minmax(0,1fr); }
+.training-topic-charts h4 { margin:0 0 8px; color:var(--ink,#354431); font-size:13px; font-weight:600; }
+.training-topic-chart { height:330px; min-width:0; }
+.training-topic-chart>.tiny-note { padding:30px 12px; border:1px dashed #d5dccb; border-radius:8px; background:#f7f8f2; }
+.training-topic-table { max-height:500px; overflow:auto; margin-top:16px; }
+.training-topic-table th { white-space:nowrap; }
+.training-topic-table .training-inline { white-space:nowrap; }
+.training-topic-table .training-inline:disabled { opacity:.4; cursor:default; }
+.training-review-topics { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:12px 0 16px; font-size:11px; color:#728064; }
+.training-topic-pill { display:inline-block; border:1px solid #d4ddc6; border-radius:999px; padding:4px 9px; background:#edf2e4; color:#526b3c; font-size:11px; line-height:1.25; }
+@media (max-width:900px) { .training-topic-charts { grid-template-columns:minmax(0,1fr); gap:12px; } .training-topic-chart { height:310px; } }

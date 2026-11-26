@@ -63,12 +63,21 @@
     pool.forEach(q => q.authors.forEach(a => { const item = result.get(a.id) || { ...a, questions: 0 }; item.questions++; result.set(a.id, item); }));
     return [...result.values()].sort(compareAuthors);
   }
+  function withTopics(pool, data) {
+    const labels = new Map((Array.isArray(data && data.taxonomy) ? data.taxonomy : []).filter(t => t && typeof t.id === 'string').map(t => [t.id, String(t.label || t.id)]));
+    return pool.map(q => {
+      const annotation = data && data.training && data.training[String(q.id)];
+      const tags = [...new Set((annotation && Array.isArray(annotation.tags) ? annotation.tags : []).filter(id => typeof id === 'string' && labels.has(id)))];
+      return { ...q, topicTags: tags, topicLabels: Object.fromEntries(tags.map(id => [id, labels.get(id)])), topicStatus: annotation && annotation.status || 'unavailable' };
+    });
+  }
   function candidates(pool, config, seenIds) {
     const seen = new Set((seenIds || []).map(String));
     const selectedAuthors = Array.isArray(config.authors) ? new Set(config.authors.map(String)) : null;
     const selectedQuestions = Array.isArray(config.questionIds) ? new Set(config.questionIds.map(String)) : null;
     const excludedPackages = new Set((Array.isArray(config.excludePackageIds) ? config.excludePackageIds : []).map(String));
     return pool.filter(q => {
+      if (config.topic && config.topic !== 'all' && !(Array.isArray(q.topicTags) && q.topicTags.includes(String(config.topic)))) return false;
       if (selectedQuestions && !selectedQuestions.has(String(q.id))) return false;
       // A registration without matched author IDs must fail closed. Empty is
       // not the same as the unrestricted manual author selector.
@@ -190,11 +199,11 @@
   function progress(sessions, currentSession) {
     const unique = new Map((sessions || []).filter(validSession).map(s => [s.id, s]));
     if (validSession(currentSession)) unique.set(currentSession.id, currentSession);
-    const rows = [...unique.values()].filter(s => ['complete', 'results'].includes(s.status)).sort((a, b) => a.createdAt - b.createdAt).map(s => ({ id: s.id, createdAt: s.createdAt, author: Array.isArray(s.config && s.config.authors) ? 'authors:' + [...s.config.authors].map(String).sort().join('|') : String(s.config && s.config.author || 'all'), format: String(s.config && s.config.format || 'kvrm'), ...summary(s) }));
+    const rows = [...unique.values()].filter(s => ['complete', 'results'].includes(s.status)).sort((a, b) => a.createdAt - b.createdAt).map(s => ({ id: s.id, createdAt: s.createdAt, author: Array.isArray(s.config && s.config.authors) ? 'authors:' + [...s.config.authors].map(String).sort().join('|') : String(s.config && s.config.author || 'all'), format: String(s.config && s.config.format || 'kvrm'), topic: String(s.config && s.config.topic || 'all'), ...summary(s) }));
     const current = currentSession && rows.find(row => row.id === currentSession.id);
     let comparison = null;
     if (current && current.pending === 0 && current.attempted >= 3 && finite(current.meanPackageDifficulty)) {
-      const similar = rows.filter(row => row.createdAt < current.createdAt && row.pending === 0 && row.attempted >= 3 && row.author === current.author && row.format === current.format && finite(row.meanPackageDifficulty) && Math.abs(row.meanPackageDifficulty - current.meanPackageDifficulty) <= .5);
+      const similar = rows.filter(row => row.createdAt < current.createdAt && row.pending === 0 && row.attempted >= 3 && row.author === current.author && row.format === current.format && row.topic === current.topic && finite(row.meanPackageDifficulty) && Math.abs(row.meanPackageDifficulty - current.meanPackageDifficulty) <= .5);
       if (similar.length >= 3) { const previousRate = average(similar.map(row => row.rate)); comparison = { count: similar.length, previousRate, currentRate: current.rate, delta: current.rate - previousRate }; }
     }
     return { rows, comparison };
@@ -205,5 +214,5 @@
     if (session.status === 'reading') return session.clock === null && !session.paused && current(session).status === 'unplayed';
     return session.status !== 'running' || session.clock && [session.clock.startedAt, session.clock.thinkDeadline, session.clock.submitDeadline].every(finite) && session.clock.thinkDeadline === session.clock.startedAt + 60000 && session.clock.submitDeadline === session.clock.thinkDeadline + 10000 && (!session.paused || finite(session.clock.pausedAt) && session.clock.pausedAt >= session.clock.startedAt && session.clock.pausedAt < session.clock.submitDeadline);
   }
-  return { normalizeAnswer, literalMatch, questions, authorSortKey, compareAuthors, authors, candidates, registrations, registrationConfig, shuffle, createSession, startTimer, current, elapsed, phase, remaining, lock, advance, pause, resume, next, finish, grade, summary, progress, validSession };
+  return { normalizeAnswer, literalMatch, questions, authorSortKey, compareAuthors, authors, withTopics, candidates, registrations, registrationConfig, shuffle, createSession, startTimer, current, elapsed, phase, remaining, lock, advance, pause, resume, next, finish, grade, summary, progress, validSession };
 });

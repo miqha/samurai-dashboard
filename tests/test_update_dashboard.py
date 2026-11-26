@@ -83,6 +83,9 @@ def write_derived(root):
     for name, variable, key in [('played-questions-data', 'PLAYED_QUESTIONS', 'played-questions'),
                                ('registration-training', 'REGISTRATION_TRAINING', 'registration-training')]:
         (root / f'{name}.js').write_text('window.SAMURAI_' + variable + '=' + json.dumps(docs[key]) + ';', encoding='utf-8')
+    # Thematic metadata is part of the same transactional snapshot.
+    from build_topic_tags import build, publish
+    publish(root, build(root))
 
 
 def edit_history(root, mutate):

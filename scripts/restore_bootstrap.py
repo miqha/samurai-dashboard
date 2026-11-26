@@ -23,26 +23,34 @@ def allowed_path(name, generated):
 
 def restore_bootstrap(root=ROOT):
     from build_standalone import main as build_standalone
-    from update_dashboard import GENERATED, _publish, validate_snapshot
+    from update_dashboard import GENERATED, TOPIC_GENERATED, _publish, validate_snapshot
 
     root = Path(root).resolve()
     archive = root / "bootstrap/snapshot.tar.gz"
     if not archive.exists():
         return {"restored": False, "reason": "no-bootstrap"}
     generated = set(GENERATED) - {"samurai-dashboard.html"}
-    present = [name for name in generated if (root / name).exists()]
-    if len(present) == len(generated):
-        if not (root / "samurai-dashboard.html").is_file():
+    # Old distributed seeds predate thematic sidecars. They remain valid:
+    # current code creates the new derived files from the bundled public texts.
+    required = generated - set(TOPIC_GENERATED)
+    present = [name for name in required if (root / name).exists()]
+    if len(present) == len(required):
+        index = root / "index.html"
+        topics_changed = False
+        if index.is_file() and 'topic-tags-data.js' in index.read_text(encoding="utf-8"):
+            from topic_snapshot import ensure_topics
+            topics_changed = ensure_topics(root)
+        if topics_changed or not (root / "samurai-dashboard.html").is_file():
             build_standalone(root)
         return {"restored": False, "reason": "snapshot-present"}
     # Source caches alone may be present. Never combine an incomplete current
     # output snapshot with an older baseline, however.
-    anchors = {name for name in generated if not name.startswith("data/")} | {"data/dashboard.json"}
+    anchors = {name for name in required if not name.startswith("data/")} | {"data/dashboard.json"}
     if anchors.intersection(present):
         raise ValueError("Найден неполный снимок. Сохраните копию папки и выполните полное обновление; исходные данные не заменены.")
     manifest = json.loads((archive.parent / "manifest.json").read_text(encoding="utf-8"))
     if (manifest.get("format") != 1 or hashlib.sha256(archive.read_bytes()).hexdigest() != manifest.get("archiveSha256")
-            or not isinstance(manifest.get("files"), dict) or not generated <= manifest["files"].keys()):
+            or not isinstance(manifest.get("files"), dict) or not required <= manifest["files"].keys()):
         raise ValueError("Не удалось подтвердить целостность начального снимка.")
     expected = manifest["files"]
     if not all(allowed_path(name, generated) and isinstance(record, dict)
@@ -82,6 +90,7 @@ def restore_bootstrap(root=ROOT):
         history = json.loads((stage / "data/dashboard.json").read_text(encoding="utf-8"))
         validate_snapshot(stage, history, history["cutoff"])
         files = [name for name in expected if not (root / name).exists()]
+        files += [name for name in TOPIC_GENERATED if (stage / name).is_file() and name not in files]
         files.append("samurai-dashboard.html")
         _publish(root, stage, files=files)
     return {"restored": True, "files": len(files), "cutoff": history["cutoff"]}

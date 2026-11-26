@@ -257,3 +257,62 @@ assert.match(mistakeEnv.mount.textContent, /не измеряют изменен
 mistakeEnv.click('trainingNew'); mistakeEnv.click('trainingClearFocus');
 const clearedMistake = JSON.parse(mistakeEnv.storage.get('samurai-training-config-v1'));
 assert.equal(clearedMistake.remediation, undefined); assert.equal(clearedMistake.focusKind, undefined);
+
+// Topic selection combines existing filters; answer-derived topics stay hidden until review.
+function addTopics(testEnv) {
+  testEnv.runtime.SAMURAI_TOPICS = {
+    taxonomy: [{ id: 'literature', label: 'Литература ТЕСТТЕМА', trainingCount: 2 }, { id: 'cinema', label: 'Кино ТЕСТТЕМА', trainingCount: 3 }],
+    threshold: { share: .02, minCount: 1, denominator: 5 },
+    training: { q1: { tags: ['literature'], status: 'tagged' }, q2: { tags: ['literature', 'cinema'], status: 'tagged' }, q3: { tags: ['cinema'], status: 'tagged' }, q4: { tags: ['cinema'], status: 'tagged' }, q5: { tags: [], status: 'unclassified' } }
+  };
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'topic-stats.js'), 'utf8'), testEnv.runtime, { filename: 'topic-stats.js' });
+}
+env = environment(); addTopics(env); env.render();
+assert.ok(env.node('trainingTopic'));
+assert.match(env.mount.textContent, /Что тренировать дальше/);
+assert.ok(env.charts.some(c => c.id === 'trainingTopicBankChart'));
+env.change('trainingTopic', 'literature');
+assert.match(env.node('trainingAvailability').textContent, /Доступно: 2/);
+assert.equal(JSON.parse(env.storage.get('samurai-training-config-v1')).topic, 'literature');
+env.click('trainingStart');
+assert.ok(env.session().questions.every(q => q.topicTags.includes('literature')));
+assert.equal(env.session().config.topic, 'literature');
+assert.doesNotMatch(env.mount.textContent, /ТЕСТТЕМА|Темы:/, 'Reading must not expose classification derived from answers/comments');
+const topicRun = env.session().id;
+assert.equal(env.runtime.SamuraiTrainingView.prepareTopic('cinema').accepted, false);
+assert.equal(env.session().id, topicRun, 'Topic CTA preserves unfinished runs');
+env.click('trainingStartTimer'); env.input(env.session().questions[0].answer); env.click('trainingSubmit');
+assert.doesNotMatch(env.mount.textContent, /ТЕСТТЕМА|Темы:/, 'Locking an answer is not the final review gate');
+env.click('trainingFinish');
+assert.doesNotMatch(env.mount.textContent, /ТЕСТТЕМА|Темы:/, 'Completed screen still requires results button');
+env.click('trainingShowResults');
+assert.match(env.mount.textContent, /Литература ТЕСТТЕМА/);
+assert.ok(env.mount.querySelectorAll('.training-topic-pill').length > 0);
+assert.ok(env.charts.some(c => c.id === 'trainingTopicPracticeChart'));
+const topicReject = env.mount.querySelectorAll('[data-training-grade]').find(n => n.dataset.trainingGrade === '0' && n.dataset.grade === '0'); topicReject.click();
+const topicChart = env.charts.filter(c => c.id === 'trainingTopicPracticeChart').at(-1);
+assert.ok(topicChart.option.series[0].data.every(value => value === 0), 'Self-grading recalculates thematic results');
+const topicSnapshotStorage = env.storage;
+env = environment(topicSnapshotStorage); addTopics(env); env.runtime.SAMURAI_TOPICS.taxonomy[0].label = 'Новое название литературы'; env.render();
+assert.ok(env.mount.querySelectorAll('.training-topic-pill').some(n => n.textContent === 'Литература ТЕСТТЕМА'), 'A saved run preserves the labels used at its start');
+assert.equal(env.runtime.SamuraiTrainingView.prepareTopic('unknown').reason, 'unavailable_topic');
+assert.equal(env.runtime.SamuraiTrainingView.prepareTopic('cinema').accepted, true);
+assert.equal(env.node('trainingTopic').value, 'cinema');
+// An external focus retains its exact ID restriction when an extra topic is selected.
+env.change('trainingExcludeSeen', false);
+assert.equal(env.runtime.SamuraiTrainingView.prepareFocus({ questionIds: ['q1'], focusLabel: 'Строгая подборка' }).accepted, true);
+env.change('trainingExcludeSeen', false);
+assert.match(env.node('trainingAvailability').textContent, /Подходящих вопросов нет/);
+assert.equal(env.node('trainingStart').disabled, true);
+env.change('trainingTopic', 'literature');
+assert.match(env.node('trainingAvailability').textContent, /Доступно: 1/);
+assert.equal(env.node('trainingStart').disabled, false);
+const tagPreferences = env.storage;
+env = environment(tagPreferences); addTopics(env); env.render();
+assert.equal(env.node('trainingTopic').value, 'literature', 'Topic preference is restored');
+// A removed selected tag is shown explicitly and never widens to all questions.
+env = environment(new Map([['samurai-training-config-v1', JSON.stringify({ topic: 'removed', difficulty: 5, tolerance: 1, count: 5 })]])); addTopics(env); env.render();
+assert.equal(env.node('trainingTopic').value, 'removed');
+assert.equal(env.node('trainingStart').disabled, true);
+assert.match(env.node('trainingAvailability').textContent, /нет в свежем словаре/);
+console.log('Topic training UI: selection, strict preset intersection, persistence, missing-tag safety and spoiler gate passed.');

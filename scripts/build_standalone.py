@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main(root=ROOT):
     root = Path(root)
+    if 'topic-tags-data.js' in (root / "index.html").read_text(encoding="utf-8"):
+        from topic_snapshot import ensure_topics
+        ensure_topics(root)
     html = (root / "index.html").read_text(encoding="utf-8")
     for filename in re.findall(r'<link rel="stylesheet" href="([^"]+)">', html):
         css = (root / filename).read_text(encoding="utf-8")

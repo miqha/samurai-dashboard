@@ -38,7 +38,8 @@ STEPS = (
     ("fetch_registration_authors.py", "Авторы турниров из заявок команды"),
     ("build_standalone.py", "Сборка HTML-страницы"),
 )
-SCRIPT_DEPENDENCIES = ("dashboard_time.py", "rating_http.py", "refresh_http.py", "fetch_training_year.py", "gotquestions_public.py", "question_types.py", "training_year_catalog.py")
+SCRIPT_DEPENDENCIES = ("dashboard_time.py", "rating_http.py", "refresh_http.py", "fetch_training_year.py", "gotquestions_public.py", "question_types.py", "training_year_catalog.py", "topic_tags.py", "build_topic_tags.py", "topic_snapshot.py")
+TOPIC_GENERATED = ("topic-tags-data.js", "data/topic-tags.json")
 GENERATED = (
     "data.js", "team-difficulty.js", "team-intersections.js", "catalog-data.js",
     "samurai-dashboard.html", "data/dashboard.json", "data/team-difficulty.json",
@@ -48,7 +49,7 @@ GENERATED = (
     "data/gotquestions-source-status.json", "played-questions-data.js", "data/played-questions.json",
     "data/played-questions-catalog.json",
     "registration-training.js", "data/registration-training.json",
-)
+) + TOPIC_GENERATED
 
 
 class UpdateError(RuntimeError):
@@ -363,6 +364,13 @@ def validate_snapshot(stage, previous, cutoff):
             _require(_time(package.get("sourceCheckedAt")) >= started,
                      "В годовой базе остались непроверенные пакеты прежнего обновления.")
     validate_derived(stage, history, catalog, training, included)
+    if (stage / "data/topic-tags.json").exists() or ((stage / "index.html").is_file()
+            and 'topic-tags-data.js' in (stage / "index.html").read_text(encoding="utf-8")):
+        from topic_snapshot import validate_topics
+        try:
+            validate_topics(stage)
+        except (ValueError, OSError, KeyError, TypeError) as error:
+            raise UpdateError("Тематическая разметка не соответствует текущим вопросам. Прежний снимок сохранён.") from error
     # JavaScript and its JSON counterpart must carry the very same payload.
     for javascript, json_name in (("data.js", "dashboard.json"), ("catalog-data.js", "catalog.json"),
                                   ("team-difficulty.js", "team-difficulty.json"),

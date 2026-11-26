@@ -59,6 +59,7 @@ jobs:
             training-data.js
             played-questions-data.js
             registration-training.js
+            topic-tags-data.js
           key: samurai-snapshot-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
             samurai-snapshot-v1-${{ runner.os }}-
@@ -104,6 +105,7 @@ jobs:
             training-data.js
             played-questions-data.js
             registration-training.js
+            topic-tags-data.js
           key: samurai-snapshot-v1-${{ runner.os }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # A 429 cooldown survives a failed update; diagnostics and temporary data
