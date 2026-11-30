@@ -13,6 +13,9 @@
   const moscowClock=()=>new Date().toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'});
   const activeView=()=>window.SAMURAI_APP?.state.view;
   const hosted=window.SAMURAI_SITE?.mode==='static';
+  const CHECK_INTERVAL = 15 * 60 * 1000;
+  let catalogVersion = window.SAMURAI_SITE?.catalogVersion;
+  let lastCatalogCheck = null;
   const state={mode:'recommended',target:'balanced',format:'all',length:'all',sort:'fit',search:'',limit:12};
   const targets={balanced:[.30,.65],comfort:[.45,.75],challenge:[.20,.50]};
   let catalog=window.SAMURAI_CATALOG||{tournaments:[],complete:false},busy=false,live=false,error='',lastStatus='offline',publishedCheckedAt=null,lastRank=null,boundaryTimer=null,pollTimer=null;
@@ -36,7 +39,7 @@
     if(location.protocol==='file:'){
       connection.hidden=false;connection.innerHTML='Вы открыли сохранённый HTML. Истёкшие окна скрываются автоматически по часам устройства, но новые турниры здесь не загружаются. Для актуального списка запустите <b>start-dashboard.command</b> из папки дашборда: он откроет сайт с обновлением.';
     }else if(error){connection.hidden=false;connection.textContent=(hosted?'Не удалось проверить опубликованный каталог: ':'Не удалось проверить источник: ')+error+'. Показан сохранённый каталог от '+dt(catalog.fetchedAt)+'. Сроки пересчитаны, но новые турниры и изменения регламента могли не попасть в список.';
-    }else if(hosted){connection.hidden=false;connection.textContent='На GitHub Pages каталог публикуется после обновления в GitHub Actions. Эта кнопка проверяет опубликованный файл; дату проверки источника показывает строка «Источник обновлён». Окна отыгрыша пересчитываются по часам устройства.';
+    }else if(hosted){connection.hidden=false;connection.textContent='Кнопка проверяет версию опубликованного каталога. Дата обновления источника указана выше. Окна отыгрыша пересчитываются по часам устройства.';
     }else{connection.hidden=true;}
     const button=$('#plannerRefresh');button.disabled=busy;button.textContent=busy?(hosted?'↻ Проверяю…':'↻ Обновляю…'):(hosted?'↻ Проверить каталог':'↻ Обновить каталог');
   }
@@ -61,9 +64,13 @@
     $('#plannerCards').innerHTML=rows.length?rows.slice(0,state.limit).map(card).join(''):'<div class="planner-empty"><h3>Под этот срез турниров не нашлось</h3><p>Измените цель, формат или объём. Посмотрите «Все открытые окна» либо «Скоро начнутся». Отсутствие данных о сложности не означает, что пакет не подходит.</p></div>';
     $('#plannerMore').hidden=rows.length<=state.limit;const pager=$('#plannerMore').parentElement;if(pager)pager.hidden=rows.length<=state.limit;
     document.querySelectorAll('#plannerModes button').forEach(b=>{b.classList.toggle('active',b.dataset.playMode===state.mode);b.setAttribute('aria-pressed',b.dataset.playMode===state.mode?'true':'false');});
-    const fit=model.models.trueDL;$('#plannerModelNote').innerHTML=`<div class="eyebrow">КАЛИБРОВКА ПО ВАШЕЙ ИСТОРИИ</div><h3>Сложность — через результат команды</h3><p>Ориентир строится по последним <b>${fit.games} играм с trueDL</b> и ${n(fit.questions)} известным ответам. Последним выступлениям дан больший вес.</p><p>${fit.ready?`На уровне trueDL <b>${n(fit.level,1)}</b> модель даёт около 50% взятия. Это параметр модели команды, не официальный рейтинг.`:esc(fit.reason)}</p><p>Прогноз организатора калибруется отдельно. Оценки не смешиваются. Ошибка на обучающей истории — ${fit.ready?pct(fit.mae):'—'}; будущая ошибка может быть больше.</p><p>История команды: снимок ${dt(D.fetchedAt,false)}. После новых игр обновите историю, чтобы уточнить уровень.</p>`;
-    const linked=(H.tournaments||[]).reduce((sum,t)=>sum+(t.gotQuestionsTags||[]).length,0);$('#plannerSources').innerHTML=`<p><b>trueDL</b> — фактическая сложность всего турнира на шкале, которую используют Got Questions и Rating. Значения берём из <a href="https://api.rating.chgk.info/docs.jsonopenapi" target="_blank" rel="noopener">публичного Rating API</a>; чем выше, тем сложнее.</p><p>Из опубликованных пакетов GotQuestions загружены вопросы для тренировок и анализа форматов. <b>Шкала trueDL относится к пакету</b>; реакции читателей не используются как сложность. Ниже и во вкладке «Вопросы» trueDL относится к пакету, а сложность отдельного вопроса — к фактическому взятию поля.</p><p>В истории есть ${linked} точных связей с пакетами Got Questions через gotQuestionsTags. Для ещё не опубликованных пакетов таких ссылок обычно нет. «Прогноз организаторов» — предварительная оценка, а не фактический trueDL.</p>`;
-    drawHistory(D.tournaments,'plannerHistoryChart','plannerDlCoverage');scheduleBoundary();
+    const fit = model.models.trueDL;
+    $('#plannerModelNote').innerHTML = `<h3>Ориентир по сложности</h3>
+      <p>${fit.ready ? `При trueDL <b>${n(fit.level,1)}</b> модель даёт около 50% взятий. Расчёт по ${fit.games} последним играм с trueDL (${n(fit.questions)} известных ответов).` : esc(fit.reason)}</p>
+      <p>История команды обновлена ${dt(D.fetchedAt,false)}.</p>
+      <button type="button" class="text-button" data-view="questions" data-scroll-target="questionDifficultyChart">График взятия по trueDL</button>`;
+    $('#plannerSources').innerHTML = '<p><b>trueDL</b> — фактическая сложность пакета из <a href="https://api.rating.chgk.info/docs.jsonopenapi" target="_blank" rel="noopener">Rating API</a>. Чем выше балл, тем сложнее пакет. Для предварительных оценок организаторов используется отдельная модель.</p>';
+    scheduleBoundary();
   }
   function drawHistory(history,id,coverageId){const el=$('#'+id);if(!el||!window.echarts)return;const analysis=R.analysisByDifficulty(history,H,{model}),points=analysis.points;const old=charts.get(id);if(old)old.dispose();$('#'+coverageId).textContent=`С trueDL: ${analysis.measuredGames} · без оценки: ${analysis.unknownGames}`;
     if(!points.length){el.innerHTML='<div class="no-data">В этом срезе нет фактического trueDL.</div>';return;}
@@ -79,23 +86,88 @@
     const csv='\uFEFF'+[header,...values].map(row=>row.map(cell).join(';')).join('\r\n'),blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),anchor=document.createElement('a');anchor.href=url;anchor.download='samurai-play-'+state.mode+'-'+new Date().toISOString().slice(0,10)+'.csv';anchor.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
   }
   function scheduleBoundary(){clearTimeout(boundaryTimer);const now=Date.now(),dates=(catalog.tournaments||[]).flatMap(t=>[t.dateStart,t.dateEnd,t.dateRequestsAllowedTo,t.dateDownloadQuestionsTo]).map(Date.parse).filter(v=>Number.isFinite(v)&&v>now);if(dates.length){const next=Math.min(...dates);boundaryTimer=setTimeout(()=>{if(activeView()==='play')render();else scheduleBoundary();},Math.max(100,Math.min(2147483000,next-now+100)));}}
-  function repaint(){if(activeView()==='play')render();else if(activeView()==='questions')renderHistory(window.SAMURAI_APP.selected);}
-  async function refresh(force=false){
-    if(busy)return;
-    if(location.protocol==='file:'){lastStatus='offline';repaint();return;}
-    busy=true;error='';repaint();const controller=new AbortController(),timeout=setTimeout(()=>controller.abort(),45000);
-    try{const response=await fetch(hosted?'data/catalog.json':'/api/catalog'+(force?'?refresh=1':''),{cache:'no-store',credentials:'omit',signal:controller.signal});if(!response.ok)throw new Error('источник временно недоступен ('+response.status+')');const next=await response.json();if(!next||next.complete!==true||!Array.isArray(next.tournaments))throw new Error('каталог получен не полностью');if(hosted&&(!Number.isFinite(Date.parse(next.fetchedAt))||Date.parse(next.fetchedAt)<Date.parse(catalog.fetchedAt)))throw new Error('дата опубликованного каталога не подтверждена');catalog=next;if(next._registrationTraining)window.SamuraiTrainingView?.setRegistrationData(next._registrationTraining);live=!hosted&&Boolean(next._live);lastStatus=hosted?'published':next._live?.status||'stale';error=hosted?'':next._live?.error||'';if(hosted)publishedCheckedAt=new Date().toISOString();else try{localStorage.setItem('samurai-catalog-v2',JSON.stringify(next));}catch{}if(!hosted&&lastStatus==='refreshing'){clearTimeout(pollTimer);pollTimer=setTimeout(()=>refresh(false),2500);}}
-    catch(ex){lastStatus='stale';error=ex.name==='AbortError'?'источник не ответил за 45 секунд':'проверка свежести не удалась';}
-    finally{clearTimeout(timeout);busy=false;repaint();scheduleBoundary();}
+  function repaint() { if (activeView() === 'play') render(); }
+  function needsCatalog() {
+    return activeView() === 'play' || (!hosted && activeView() === 'training');
+  }
+  function checkWhenNeeded() {
+    const interval = lastStatus === 'refreshing' ? 2500 : CHECK_INTERVAL;
+    if (!document.hidden && needsCatalog() && location.protocol !== 'file:'
+        && (lastCatalogCheck === null || Date.now() - lastCatalogCheck >= interval)) {
+      return refresh();
+    }
+  }
+  async function refresh(force = false) {
+    if (busy || location.protocol === 'file:') return;
+    busy = true;
+    lastCatalogCheck = Date.now();
+    error = '';
+    repaint();
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    const readJson = async url => {
+      const response = await fetch(url, { cache: 'no-store', credentials: 'omit', signal: controller.signal });
+      if (!response.ok) throw new Error('Источник временно недоступен');
+      return response.json();
+    };
+    try {
+      let manifest;
+      if (hosted) {
+        manifest = await readJson('site-manifest.json');
+        if (!/^[a-f0-9]{64}$/.test(manifest?.catalogVersion)
+            || !finite(Date.parse(manifest.catalogFetchedAt))) throw new Error('Версия каталога не подтверждена');
+        if (manifest.catalogVersion === catalogVersion) {
+          publishedCheckedAt = new Date().toISOString();
+          lastStatus = 'published';
+          return;
+        }
+      }
+      const endpoint = hosted ? 'data/catalog.json?v=' + manifest.catalogVersion : '/api/catalog' + (force ? '?refresh=1' : '');
+      const next = await readJson(endpoint);
+      if (!next || next.complete !== true || !Array.isArray(next.tournaments)) throw new Error('Каталог получен не полностью');
+      if (hosted && (next.fetchedAt !== manifest.catalogFetchedAt || Date.parse(next.fetchedAt) < Date.parse(catalog.fetchedAt))) {
+        throw new Error('Дата опубликованного каталога не подтверждена');
+      }
+      catalog = next;
+      if (hosted) {
+        catalogVersion = manifest.catalogVersion;
+        publishedCheckedAt = new Date().toISOString();
+        lastStatus = 'published';
+      } else {
+        if (next._registrationTraining) window.SamuraiTrainingView?.setRegistrationData(next._registrationTraining);
+        live = Boolean(next._live);
+        lastStatus = next._live?.status || 'stale';
+        error = next._live?.error || '';
+        try { localStorage.setItem('samurai-catalog-v2', JSON.stringify(next)); } catch {}
+        if (lastStatus === 'refreshing') {
+          clearTimeout(pollTimer);
+          pollTimer = setTimeout(() => { if (!document.hidden && needsCatalog()) refresh(); }, 2500);
+        }
+      }
+    } catch (ex) {
+      lastStatus = 'stale';
+      error = ex.name === 'AbortError' ? 'источник не ответил за 45 секунд' : 'проверка свежести не удалась';
+    } finally {
+      clearTimeout(timeout);
+      busy = false;
+      repaint();
+      scheduleBoundary();
+    }
   }
   function init(){if(!hosted)try{const saved=JSON.parse(localStorage.getItem('samurai-catalog-v2')||'null');if(saved?.complete&&Array.isArray(saved.tournaments)&&Date.parse(saved.fetchedAt)>Date.parse(catalog.fetchedAt||0)){catalog=saved;delete catalog._live;}}catch{}
     if(catalog._registrationTraining)window.SamuraiTrainingView?.setRegistrationData(catalog._registrationTraining);
     $('#plannerModes').addEventListener('click',ev=>{const b=ev.target.closest('[data-play-mode]');if(!b)return;state.mode=b.dataset.playMode;state.limit=12;render();});
     [['plannerTarget','target'],['plannerFormat','format'],['plannerLength','length'],['plannerSort','sort']].forEach(([id,key])=>$('#'+id).addEventListener('change',ev=>{state[key]=ev.target.value;state.limit=12;render();}));
     $('#plannerSearch').addEventListener('input',ev=>{state.search=ev.target.value;state.limit=12;render();});$('#plannerMore').addEventListener('click',()=>{state.limit+=12;render();});$('#plannerRefresh').addEventListener('click',()=>refresh(true));
-    window.addEventListener('resize',()=>charts.forEach(c=>c.resize()));document.addEventListener('visibilitychange',()=>{if(!document.hidden){repaint();scheduleBoundary();if(location.protocol!=='file:')refresh(false);}});
-    setInterval(()=>{if(activeView()==='play')render();},60000);setInterval(()=>{if(!document.hidden)refresh(false);},900000);scheduleBoundary();repaint();if(location.protocol!=='file:')refresh(true);
+    window.addEventListener('resize',()=>charts.forEach(c=>c.resize()));
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden){repaint();scheduleBoundary();checkWhenNeeded();}});
+    setInterval(()=>{if(activeView()==='play')render();},60000);
+    setInterval(checkWhenNeeded,CHECK_INTERVAL);
+    scheduleBoundary();
+    repaint();
+    if (activeView()==='questions') renderHistory(window.SAMURAI_APP.selected);
+    checkWhenNeeded();
   }
-  window.SamuraiPlanner={render,renderHistory,hide,refresh,exportCsv,state,get catalog(){return catalog;},get lastRank(){return lastRank;}};
+  window.SamuraiPlanner={render,renderHistory,hide,refresh,checkWhenNeeded,exportCsv,state,get catalog(){return catalog;},get lastRank(){return lastRank;}};
   init();
 })();

@@ -22,6 +22,7 @@ from urllib.request import Request, urlopen
 from gotquestions_public import extract_pack, normalize_pack
 from refresh_http import (refresh_payload, refresh_run_id, GQ_MIN_INTERVAL_SECONDS,
                           check_gq_cooldown, record_gq_rate_limit)
+from refresh_policy import RefreshPolicy
 
 ROOT = Path(__file__).resolve().parents[1]
 MAX_BYTES = 20_000_000
@@ -197,7 +198,7 @@ def build(root, catalog):
                 "formats": {kind: {"questions": sum(q["package"].get("type") == kind for q in questions),
                                    "packages": sum(p.get("type") == kind for p in packages)}
                             for kind in sorted({str(p.get("type")) for p in packages})}}
-    return {"schemaVersion": 2, "meta": {"source": "GotQuestions · полный публичный каталог за последние 12 месяцев",
+    result = {"schemaVersion": 2, "meta": {"source": "GotQuestions · полный публичный каталог за последние 12 месяцев",
             "sourceUrl": meta["sourceUrl"], "builtAt": now(), "updatedAt": max(
                 (p.get("fetchedAt") or "" for p in packages), default=meta["fetchedAt"]),
             "status": "ready", "complete": True, "yearWindow": {"from": meta["from"],
@@ -210,6 +211,13 @@ def build(root, catalog):
                 "Для пакета с несколькими trueDL ориентир взят из турнира с наибольшим числом команд; все исходные значения сохранены.",
                 "Медиа хранятся как прямые ссылки на источник; для их просмотра нужен интернет."]},
             "packages": packages, "questions": questions}
+    policy = RefreshPolicy.from_root(root)
+    if policy.scheduled:
+        status = read_json(root / "data/training-year-status.json")
+        if status.get("refreshRunId") != policy.run_id or not isinstance(status.get("refresh"), dict):
+            raise ValueError("The year bank is missing its scheduled refresh receipt")
+        result["meta"]["refresh"] = status["refresh"]
+    return result
 
 
 def publish(root, bank):
@@ -231,8 +239,13 @@ def publish(root, bank):
 def download(root, catalog, *, workers=3, refresh=False, interval=GQ_MIN_INTERVAL_SECONDS):
     validate_catalog(catalog)
     pacer = Pacer(interval, root=root)
+    policy = RefreshPolicy.from_root(root)
     rows = catalog["packages"]
-    pending = [row for row in rows if refresh or validated_cache(cache_path(root, row["id"]), row) is None]
+    pending = []
+    for row in rows:
+        cached = validated_cache(cache_path(root, row["id"]), row) if policy.scheduled or not refresh else None
+        if cached is None or refresh and not policy.reuse_pack(cached, row["id"], row):
+            pending.append(row)
     print(f"Year catalogue: {len(rows)} packs, {catalog['meta']['sourceQuestions']} questions; downloading {len(pending)}", flush=True)
     errors = []
     with ThreadPoolExecutor(max_workers=max(1, min(3, workers))) as executor:
@@ -253,13 +266,24 @@ def download(root, catalog, *, workers=3, refresh=False, interval=GQ_MIN_INTERVA
                 print(f"Downloaded {count}/{len(pending)}; errors {len(errors)}", flush=True)
     checked = [validated_cache(cache_path(root, row["id"]), row) for row in rows]
     run_id = refresh_run_id(root)
-    write_json(root / "data/training-year-status.json", {"checkedAt": now(), "catalogPacks": len(rows),
-               "cachedPacks": sum(validated_cache(cache_path(root, row["id"]), row) is not None for row in rows),
-               "refreshedPacks": sum(bool(value and value.get("checkedAt", value.get("fetchedAt", "")) >= catalog["meta"]["fetchedAt"]) for value in checked),
-               "notModifiedPacks": sum(bool(value and value.get("lastHttpStatus") == 304) for value in checked),
-               "refreshRunId": run_id,
-               "verifiedInRunPacks": sum(bool(value and run_id and value.get("refreshRunId") == run_id) for value in checked),
-               "rateLimited": pacer.stopped.is_set(), "errors": errors})
+    fresh = [value for value in checked if value and policy.checked_this_run(
+        value.get("checkedAt") or value.get("fetchedAt"), value.get("refreshRunId"))]
+    status = {"checkedAt": now(), "catalogPacks": len(rows),
+              "cachedPacks": sum(value is not None for value in checked),
+              "refreshedPacks": sum(bool(value and value.get("checkedAt", value.get("fetchedAt", "")) >= catalog["meta"]["fetchedAt"]) for value in checked),
+              "notModifiedPacks": sum(bool(value and value.get("lastHttpStatus") == 304)
+                                      for value in (fresh if run_id else checked)),
+              "refreshRunId": run_id, "verifiedInRunPacks": len(fresh),
+              "rateLimited": pacer.stopped.is_set(), "errors": errors}
+    if policy.scheduled:
+        status["refresh"] = {
+            "mode": "scheduled", "checkedPacks": len(fresh),
+            "reusedPacks": len(rows) - len(pending),
+            "archiveOldestCheckedAt": min((value.get("checkedAt") or value.get("fetchedAt") for value in checked
+                if value and not policy.checked_this_run(
+                    value.get("checkedAt") or value.get("fetchedAt"), value.get("refreshRunId"))), default=None),
+        }
+    write_json(root / "data/training-year-status.json", status)
     if errors:
         raise ValueError(f"Could not load {len(errors)} public packs; saved caches can resume this run")
 

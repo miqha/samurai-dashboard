@@ -46,7 +46,7 @@ class Element {
   closest(selector) { return selector === '[data-play-mode]' && this.dataset.playMode ? this : null; }
 }
 
-function harness({ protocol = 'file:', responses = [], extraCount = 0, site, savedCatalog } = {}) {
+function harness({ protocol = 'file:', responses = [], extraCount = 0, site, savedCatalog, view = 'play' } = {}) {
   const { D, H, I, C } = fixtures();
   C.tournaments.push(...Array.from({ length: extraCount }, (_, i) => ({ ...C.tournaments[0], id: 200 + i, name: 'Дополнительный ' + i })));
   const elements = new Map(), buttons = ['recommended', 'open', 'upcoming', 'planned'].map(mode => { const button = new Element(mode); button.dataset.playMode = mode; return button; });
@@ -65,7 +65,7 @@ function harness({ protocol = 'file:', responses = [], extraCount = 0, site, sav
   const echarts = { init() { const chart = { disposed: false, setOption: option => chartOptions.push(option), on() {}, resize() {}, dispose() { this.disposed = true; } }; charts.push(chart); return chart; } };
   const fetch = async (url, options) => { requests.push({ url, options }); let response = responses.shift(); if (typeof response === 'function') response = await response(options); if (response instanceof Error) throw response; if (!response) throw new Error('Network not available in test'); return { ok: response.ok !== false, status: response.status || 200, json: async () => response.body }; };
   const window = { SamuraiRecommendations: R, SamuraiStats: Stats, SAMURAI_DATA: D, SAMURAI_DIFFICULTY: H, SAMURAI_INTERSECTIONS: I, SAMURAI_CATALOG: C, SAMURAI_SITE: site,
-    SAMURAI_APP: { state: { view: 'play' }, selected: D.tournaments, openTournament() {} }, echarts, addEventListener() {} };
+    SAMURAI_APP: { state: { view }, selected: D.tournaments, openTournament() {} }, echarts, addEventListener() {} };
   const context = vm.createContext({ window, document, location: { protocol }, localStorage, echarts, Date: FrozenDate, URL: TestURL, Blob, AbortController, fetch,
     setTimeout: (fn, delay) => setTimer(fn, delay), clearTimeout: clearTimer,
     setInterval: (fn, delay) => setTimer(fn, delay, true), clearInterval: clearTimer, console });
@@ -163,7 +163,7 @@ function noNaN(harness) {
   fresh.tournaments.push({ ...fresh.tournaments[0], id: 999, name: 'Свежий турнир CSV' });
   const online = harness({ protocol: 'http:', responses: [{ body: fresh }] });
   await online.flush();
-  assert.equal(online.requests[0].url, '/api/catalog?refresh=1');
+  assert.equal(online.requests[0].url, '/api/catalog');
   assert.match(online.$('plannerFreshness').innerHTML, /Каталог проверен/);
   assert.equal(online.$('plannerRefresh').disabled, false);
   assert.equal(online.$('plannerConnection').hidden, true);
@@ -209,44 +209,59 @@ function noNaN(harness) {
   assert.match(pending.$('plannerFreshness').innerHTML, /Каталог проверен/);
   noNaN(pending);
 
-  // Pages fetches only a relative published artifact, even for an explicit
-  // refresh. Publication checks never masquerade as fresh upstream requests.
-  const published = { ...fixtures().C, _live: { status: 'fresh', error: '' } };
+  // Hosted checks are limited to the planner. Unchanged publication versions
+  // require only the small manifest. A new version fetches the matching data.
+  const published = { ...fixtures().C, fetchedAt: iso(0) };
   published.tournaments.push({ ...published.tournaments[0], id: 1500, name: 'Опубликованный турнир' });
-  const pages = harness({ protocol: 'https:', site: { mode: 'static' }, responses: [{ body: published }] });
+  const firstVersion = 'a'.repeat(64), secondVersion = 'b'.repeat(64);
+  const manifest = (version, fetchedAt = published.fetchedAt) => ({ catalogVersion: version, catalogFetchedAt: fetchedAt });
+  const pages = harness({ protocol: 'https:', view: 'overview', site: { mode: 'static', catalogVersion: firstVersion },
+    responses: [{ body: manifest(firstVersion, fixtures().C.fetchedAt) }] });
   await pages.flush();
-  assert.equal(pages.requests[0].url, 'data/catalog.json');
+  assert.equal(pages.requests.length, 0);
+  pages.window.SAMURAI_APP.state.view = 'play';
+  await pages.planner.checkWhenNeeded();
+  assert.deepEqual(pages.requests.map(r => r.url), ['site-manifest.json']);
+  assert.equal(pages.planner.catalog, pages.C);
   assert.equal(pages.requests[0].options.cache, 'no-store');
   assert.equal(pages.requests[0].options.credentials, 'omit');
   assert.ok(pages.requests[0].options.signal);
   assert.match(pages.$('plannerFreshness').innerHTML, /Опубликованный каталог/);
   assert.doesNotMatch(pages.$('plannerFreshness').innerHTML, /Каталог проверен/);
-  assert.match(pages.$('plannerFreshness').innerHTML, /Источник обновлён: 07\.11\.2026/);
-  assert.match(pages.$('plannerFreshness').innerHTML, /Публикация проверена: 09\.11\.2026/);
-  assert.match(pages.$('plannerConnection').textContent, /кнопка проверяет опубликованный файл/);
-  assert.equal(pages.$('plannerRefresh').textContent, '↻ Проверить каталог');
+  assert.match(pages.$('plannerFreshness').innerHTML, /Публикация проверена/);
+  assert.match(pages.$('plannerModelNote').innerHTML, /data-scroll-target="questionDifficultyChart"/);
+  assert.equal(pages.charts.length, 0, 'Planner uses the historical chart in Questions');
+  await pages.planner.checkWhenNeeded();
+  assert.equal(pages.requests.length, 1);
+
+  pages.responses.push({ body: manifest(secondVersion) }, { body: published });
+  await pages.planner.refresh(true);
+  assert.deepEqual(pages.requests.slice(1).map(r => r.url), ['site-manifest.json', 'data/catalog.json?v=' + secondVersion]);
+  assert.equal(pages.planner.catalog, published);
   assert.equal(pages.store.has('samurai-catalog-v2'), false, 'Hosted catalog must not populate the local server cache');
   pages.field('plannerSearch', 'Опубликованный турнир', 'input');
   assert.match(pages.$('plannerCards').innerHTML, /Опубликованный турнир/);
   pages.field('plannerSearch', '', 'input');
-  pages.responses.push({ body: published });
-  await pages.planner.refresh(true);
-  assert.equal(pages.requests[1].url, 'data/catalog.json', 'Force refresh must not call a server action');
 
-  // Unavailable, partial, undated and older published catalogs preserve the
-  // last complete snapshot, its source date, and the clock-driven windows.
-  pages.responses.push(new Error('offline'), { body: { ...published, complete: false } }, { body: { ...published, fetchedAt: 'invalid' } }, { body: { ...published, fetchedAt: '2026-11-01T00:00:00Z' } });
-  for (let i = 0; i < 4; i++) {
+  const thirdVersion = 'c'.repeat(64);
+  const faultyChecks = [
+    [new Error('offline')],
+    [{ body: { catalogVersion: '../../bad', catalogFetchedAt: iso(0) } }],
+    [{ body: manifest(thirdVersion) }, { body: { ...published, complete: false } }],
+    [{ body: manifest(thirdVersion) }, { body: { ...published, fetchedAt: 'invalid' } }],
+    [{ body: manifest(thirdVersion, '2026-11-01T00:00:00Z') }, { body: { ...published, fetchedAt: '2026-11-01T00:00:00Z' } }]
+  ];
+  for (const responses of faultyChecks) {
+    pages.responses.push(...responses);
     await pages.planner.refresh(true);
     assert.equal(pages.planner.catalog, published);
     assert.match(pages.$('plannerConnection').textContent, /Не удалось проверить опубликованный каталог/);
-    assert.match(pages.$('plannerFreshness').innerHTML, /Источник обновлён: 07\.11\.2026/);
     assert.equal(pages.$('plannerRefresh').disabled, false);
   }
   await pages.advance(120100);
   assert.equal(pages.planner.lastRank.active.some(row => row.id === 100), false);
   assert.equal(pages.planner.lastRank.active.some(row => row.id === 101), true);
-  assert.ok(pages.requests.every(request => request.url === 'data/catalog.json'));
+  assert.ok(pages.requests.every(request => request.url === 'site-manifest.json' || request.url.startsWith('data/catalog.json?v=')));
   noNaN(pages);
 
   // A catalog left in browser storage by a different deployment cannot replace

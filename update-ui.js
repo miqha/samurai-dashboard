@@ -42,7 +42,12 @@
   }
 
   function publishedDescription() {
-    return `Источники обновлены: ${when(site.dataUpdatedAt)}. На GitHub Pages данные собираются по расписанию; владелец может запустить сборку вручную в GitHub Actions.`;
+    return `${snapshotDate(site)}. Полное обновление можно запустить вручную в GitHub Actions.`;
+  }
+
+  function snapshotDate(record) {
+    const label = record.refreshMode === 'scheduled' ? 'Снимок собран' : 'Источники обновлены';
+    return `${label}: ${when(record.dataUpdatedAt)}`;
   }
 
   function validateManifest(next) {
@@ -65,7 +70,7 @@
       if (next.version !== site.version) {
         const url = new URL(location.href);
         url.searchParams.set('v', next.version);
-        showPublished('published', 'Опубликована новая версия', `Источники обновлены: ${when(next.dataUpdatedAt)}. Открываю новую статистику…`);
+        showPublished('published', 'Опубликована новая версия', `${snapshotDate(next)}. Открываю новую статистику…`);
         button.textContent = '✓ Открываю новую версию';
         state.reloadTimer = setTimeout(() => location.replace(url.href), RELOAD_MS);
       } else {

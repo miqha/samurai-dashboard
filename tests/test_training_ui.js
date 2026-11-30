@@ -217,6 +217,12 @@ console.log('Registration UI: honest editor fallback, exact target exclusion, re
 // Focus selection prepares setup, retains the chosen question set on reload,
 // and never replaces an unfinished session.
 const focusEnv = environment();
+focusEnv.options.history = [];
+focusEnv.runtime.SamuraiFocusCore = { build() { throw new Error('Training must not compute the full mistakes report'); } };
+focusEnv.runtime.SamuraiMistakesView = { render() { throw new Error('Training must not mount the full mistakes report'); } };
+focusEnv.render();
+assert.equal(focusEnv.mount.querySelector('#trainingMistakesRoot'), null);
+assert.equal(focusEnv.mount.querySelector('[data-view="focus"]').getAttribute('href'), '#focus');
 assert.equal(focusEnv.runtime.SamuraiTrainingView.prepareFocus({ questionIds: [], focusLabel: 'Пусто' }).accepted, false);
 assert.equal(focusEnv.runtime.SamuraiTrainingView.prepareFocus({ questionIds: ['q1', 'q3'], authors: ['a'], focusLabel: 'Авторы доступных потерь' }).accepted, true);
 focusEnv.render();
@@ -242,6 +248,8 @@ const mistakeEnv = environment();
 assert.equal(mistakeEnv.runtime.SamuraiTrainingView.prepareFocus({ questionIds: ['q2','q4'], authors: [], focusKind: 'mistakes', focusLabel: 'Дуплеты', focusDescription: 'Только подтверждённые дуплеты из нового пакета.', remediation: { tournamentId: 10, tournamentName: 'Последний турнир', categoryKey: 'format:duplet', categoryLabel: 'Дуплеты', teamRate: 0, fieldRate: .4, questions: 4 } }).accepted, true);
 mistakeEnv.render();
 assert.match(mistakeEnv.mount.textContent, /Работа над ошибками · Дуплеты/);
+assert.match(mistakeEnv.mount.textContent, /Последний турнир/);
+assert.equal(mistakeEnv.mount.querySelector('[data-view="focus"]').getAttribute('href'), '#focus');
 assert.match(mistakeEnv.mount.textContent, /Только подтверждённые дуплеты/);
 assert.doesNotMatch(mistakeEnv.mount.textContent, /Вопросы выбранных авторов; формы и темы могут различаться/);
 assert.match(mistakeEnv.node('trainingAvailability').textContent, /Доступно: 2/);
@@ -267,6 +275,13 @@ function addTopics(testEnv) {
   };
   vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'topic-stats.js'), 'utf8'), testEnv.runtime, { filename: 'topic-stats.js' });
 }
+const topicBeforeBank = environment();
+addTopics(topicBeforeBank);
+assert.equal(topicBeforeBank.runtime.SAMURAI_TRAINING_DATA, undefined);
+assert.equal(topicBeforeBank.runtime.SamuraiTrainingView.prepareTopic('literature').accepted, true);
+topicBeforeBank.render();
+assert.equal(topicBeforeBank.node('trainingTopic').value, 'literature');
+assert.match(topicBeforeBank.node('trainingAvailability').textContent, /Доступно: 2/);
 env = environment(); addTopics(env); env.render();
 assert.ok(env.node('trainingTopic'));
 assert.match(env.mount.textContent, /Что тренировать дальше/);

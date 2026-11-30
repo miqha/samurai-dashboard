@@ -8,6 +8,7 @@ itself, and its publication timestamp deliberately does not change the version.
 """
 
 import argparse
+from base64 import b64encode
 from datetime import date, datetime, timezone
 import hashlib
 from html import escape, unescape
@@ -45,6 +46,8 @@ class _References(HTMLParser):
                 self.script_position = self.getpos()
             if attrs.get("src"):
                 self.assets.append(attrs["src"])
+            elif attrs.get("type") == "application/json" and attrs.get("data-view-src"):
+                self.assets.append(attrs["data-view-src"])
         elif tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split():
             if attrs.get("href"):
                 self.assets.append(attrs["href"])
@@ -94,7 +97,7 @@ def _inject_configuration(html):
 
 
 
-def _version_assets(html, version):
+def _version_assets(html, version, integrity=None):
     """Give every executable/style URL this release's cache key."""
     def replace_tag(match):
         tag = match.group(0)
@@ -109,8 +112,11 @@ def _version_assets(html, version):
                 return attr.group(0)
             quote = attr.group(2) or '"'
             return attr.group(1) + quote + escape(reference + "?v=" + version, quote=True) + quote
-        return re.sub(r"(\b(?:src|href)\s*=\s*)(?:([\"'])(.*?)\2|([^\s\"'=<>`]+))",
+        rewritten = re.sub(r"((?<![\w-])(?:data-view-src|src|href)\s*=\s*)(?:([\"'])(.*?)\2|([^\s\"'=<>`]+))",
                       replace_attribute, tag, flags=re.IGNORECASE | re.DOTALL)
+        if "data-view-src" in tag and integrity and reference in integrity:
+            rewritten = rewritten[:-1] + f' data-view-integrity="{integrity[reference]}">'
+        return rewritten
     return re.sub(r"<(?:script|link)\b[^>]*>", replace_tag, html, flags=re.IGNORECASE)
 
 
@@ -178,7 +184,10 @@ def build_pages(root=ROOT, output="_site", repository=None, published_at=None):
     assets = public_asset_paths(root)
     html = _inject_configuration((root / "index.html").read_text(encoding="utf-8"))
     configuration = {"mode": "static", "actionsUrl": action_link,
-                     "dataUpdatedAt": history["fetchedAt"], "cutoff": history["cutoff"]}
+                     "dataUpdatedAt": history["fetchedAt"], "cutoff": history["cutoff"],
+                     "refreshMode": (history.get("source") or {}).get("refresh", {}).get("mode", "full"),
+                     "catalogVersion": hashlib.sha256((root / "data/catalog.json").read_bytes()).hexdigest(),
+                     "catalogFetchedAt": json.loads((root / "data/catalog.json").read_text(encoding="utf-8"))["fetchedAt"]}
     digest = hashlib.sha256()
     content = [("index.html", html.encode("utf-8")),
                ("runtime-settings", json.dumps(configuration, sort_keys=True, separators=(",", ":")).encode("utf-8"))]
@@ -189,7 +198,10 @@ def build_pages(root=ROOT, output="_site", repository=None, published_at=None):
         digest.update(len(encoded_name).to_bytes(8, "big")); digest.update(encoded_name)
         digest.update(len(payload).to_bytes(8, "big")); digest.update(payload)
     configuration["version"] = digest.hexdigest()
-    html = _version_assets(html, configuration["version"])
+    html = _version_assets(html, configuration["version"], {
+        name: "sha256-" + b64encode(hashlib.sha256(payload).digest()).decode("ascii")
+        for name, payload in content if name in ("training-data.js", "topic-tags-data.js")
+    })
     manifest = {**configuration, "publishedAt": _timestamp(published_at or datetime.now(timezone.utc).isoformat()),
                 "buildTool": BUILD_TOOL}
     target.parent.mkdir(parents=True, exist_ok=True)

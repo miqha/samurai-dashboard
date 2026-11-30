@@ -131,6 +131,51 @@ class PublicGotQuestionsTests(unittest.TestCase):
         self.assertNotIn("<", text)
         self.assertEqual(plain_text("2 < 3"), "2 < 3")
 
+    def test_author_supplied_literal_variants_are_imported(self):
+        p = packet()
+        question = p["tours"][0]["questions"][1]
+        for canonical, source, expected in [
+            ("Генриха.", "Анри.", ["Анри"]),
+            ("ниобий.", "ниобиум, Nb.", ["ниобиум", "Nb"]),
+            ("Нотр-Дам.", "<p>«Собор Парижской Богоматери»; Notre-Dame.</p>",
+             ["Собор Парижской Богоматери", "Notre-Dame"]),
+            ("Ёжик.", "ежик; Зверёк; зверек.", ["Зверёк"]),
+        ]:
+            with self.subTest(source=source):
+                question.update(answer=canonical, zachet=source)
+                exported = normalize_pack(p)["questions"][1]
+                self.assertEqual(exported["acceptedAnswers"], expected)
+                self.assertEqual(exported["acceptedText"], plain_text(source))
+
+    def test_contextual_acceptance_and_rejections_stay_for_manual_review(self):
+        p = packet()
+        question = p["tours"][0]["questions"][1]
+        for canonical, source, rejected in [
+            ("Канон", "Анри; в любом порядке.", ""),
+            ("Канон", "Анри; то же с незначительными искажениями.", ""),
+            ("Канон", "по словам Анри и Генрих.", ""),
+            ("Канон", "любая форма.", ""),
+            ("Канон", "по смыслу без ошибок.", ""),
+            ("Канон", "С незначительными опечатками.", ""),
+            ("Канон", "синонімічні відповіді.", ""),
+            ("Канон", "Анри", "Только Генрих."),
+            ("Канон", "Анри (если без уточнения).", ""),
+            ("1. Генрих 2. Иван", "Анри; Жан", ""),
+            ("Москва, Париж", "Рим, Берлин", ""),
+            ("Иван и Василий", "Ваня; Вася", ""),
+            ("9,5", "10,5", ""),
+            ("Генрих", "другой правитель, любой король", ""),
+        ]:
+            with self.subTest(source=source):
+                question.update(answer=canonical, zachet=source, nezachet=rejected)
+                exported = normalize_pack(p)["questions"][1]
+                self.assertEqual(exported["acceptedAnswers"], [])
+                self.assertEqual(exported["acceptedText"], source)
+                self.assertEqual(exported["rejectedText"], rejected)
+        multipart = p["tours"][0]["questions"][0]
+        multipart.update(answer="Первый и второй", zachet="Анри; Жан")
+        self.assertEqual(normalize_pack(p)["questions"][0]["acceptedAnswers"], [])
+
     def test_date_window_uses_play_date_and_duplicates_fail_explicitly(self):
         p = packet()
         p["startDate"] = "2005-01-13T00:00:00.000Z"

@@ -6,6 +6,7 @@ Only the scripts listed here can run, always through this Python binary
 and without a shell. Failed downloads or checks leave the saved dashboard intact.
 """
 
+import argparse
 from datetime import datetime, timezone
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
@@ -22,6 +23,7 @@ import threading
 import time
 import uuid
 from dashboard_time import MOSCOW
+from refresh_policy import RefreshPolicy
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +40,10 @@ STEPS = (
     ("fetch_registration_authors.py", "Авторы турниров из заявок команды"),
     ("build_standalone.py", "Сборка HTML-страницы"),
 )
-SCRIPT_DEPENDENCIES = ("dashboard_time.py", "rating_http.py", "refresh_http.py", "fetch_training_year.py", "gotquestions_public.py", "question_types.py", "training_year_catalog.py", "topic_tags.py", "build_topic_tags.py", "topic_snapshot.py")
+SCRIPT_DEPENDENCIES = ("dashboard_time.py", "rating_http.py", "refresh_http.py", "refresh_policy.py",
+                       "fetch_training_year.py", "gotquestions_public.py", "question_types.py",
+                       "training_year_catalog.py", "played_packet_links.py", "topic_tags.py",
+                       "build_topic_tags.py", "topic_snapshot.py")
 TOPIC_GENERATED = ("topic-tags-data.js", "data/topic-tags.json")
 GENERATED = (
     "data.js", "team-difficulty.js", "team-intersections.js", "catalog-data.js",
@@ -99,6 +104,55 @@ def _time(value):
 
 def _sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def validate_scheduled_freshness(stage, history, year, training_packages, download_status, policy):
+    """Check real dates for reused records and current-run receipts for the rest."""
+    from fetch_data import API as RATING_API, VERSION as RATING_CACHE_VERSION, tournament_resources
+    from fetch_team_intersections import reusable
+    from fetch_training_year import cache_path, validated_cache
+
+    for name in ("team.json", "tournaments.json"):
+        receipt = _read(stage / "data/raw" / name)
+        _require(policy.checked_this_run(receipt.get("fetchedAt"), receipt.get("refreshRunId")),
+                 "Не подтверждён актуальный список турниров команды.")
+
+    games = {game["id"]: game for game in history["tournaments"]}
+    for game in games.values():
+        resources = tournament_resources(game["id"])
+        for part, kind in (("metadata", "meta"), ("results", "results")):
+            route, filename, _cleaner = resources[kind]
+            receipt = _read(stage / "data/raw" / filename)
+            stamp = (game.get("sourceFetchedAt") or {}).get(part)
+            run_id = (game.get("sourceRefreshRunId") or {}).get(part)
+            _require(receipt.get("schemaVersion") == RATING_CACHE_VERSION
+                     and receipt.get("source") == RATING_API + route
+                     and receipt.get("fetchedAt") == stamp
+                     and receipt.get("refreshRunId") == run_id
+                     and (policy.checked_this_run(stamp, run_id) or policy.reuse_game(game, stamp)),
+                     "Есть сыгранные турниры без допустимой даты проверки источника.")
+    intersections = _read(stage / "data/team-intersections.json")
+    for row in intersections["tournaments"]:
+        _require(policy.checked_this_run(row.get("sourceFetchedAt"), row.get("refreshRunId"))
+                 or reusable(row, games[row["id"]], policy),
+                 "Есть пересечения вопросов без допустимой даты проверки источника.")
+
+    verified = 0
+    for row in year["packages"]:
+        identifier = row["id"]
+        record = validated_cache(cache_path(stage, identifier), row)
+        _require(record is not None, "Не подтверждён кеш тренировочного пакета.")
+        checked_at = record.get("checkedAt") or record.get("fetchedAt")
+        fresh = policy.checked_this_run(checked_at, record.get("refreshRunId"))
+        _require(training_packages[str(identifier)].get("sourceCheckedAt") == checked_at
+                 and (fresh or policy.reuse_pack(record, identifier, row)),
+                 "Тренировочный пакет не проверен в срок.")
+        verified += fresh
+    summary = download_status.get("refresh", {})
+    _require(download_status.get("verifiedInRunPacks") == verified == summary.get("checkedPacks")
+             and summary.get("mode") == "scheduled"
+             and summary.get("reusedPacks") == len(training_packages) - verified,
+             "Некорректные отметки о проверке тренировочных пакетов.")
 
 
 def validate_derived(stage, history, catalog, training, included):
@@ -356,13 +410,20 @@ def validate_snapshot(stage, previous, cutoff):
     marker_path = stage / ".refresh-context.json"
     if marker_path.exists():
         marker = _read(marker_path)
-        _require(download_status.get("refreshRunId") == marker.get("runId")
-                 and download_status.get("verifiedInRunPacks") == coverage.get("packages"),
-                 "Не все годовые пакеты проверены в текущем обновлении.")
-        started = _time(marker.get("startedAt"))
-        for package in training_packages.values():
-            _require(_time(package.get("sourceCheckedAt")) >= started,
-                     "В годовой базе остались непроверенные пакеты прежнего обновления.")
+        _require(download_status.get("refreshRunId") == marker.get("runId"),
+                 "Отметка о проверке годовых пакетов относится к другому обновлению.")
+        if marker.get("mode") == "scheduled":
+            validate_scheduled_freshness(stage, history, year, training_packages, download_status,
+                                         RefreshPolicy.from_root(stage))
+            _require(training_meta.get("refresh") == download_status.get("refresh"),
+                     "Фактическая свежесть пакетов не совпадает с опубликованной.")
+        else:
+            _require(download_status.get("verifiedInRunPacks") == coverage.get("packages"),
+                     "Не все годовые пакеты проверены в текущем обновлении.")
+            started = _time(marker.get("startedAt"))
+            for package in training_packages.values():
+                _require(_time(package.get("sourceCheckedAt")) >= started,
+                         "В годовой базе остались непроверенные пакеты прежнего обновления.")
     validate_derived(stage, history, catalog, training, included)
     if (stage / "data/topic-tags.json").exists() or ((stage / "index.html").is_file()
             and 'topic-tags-data.js' in (stage / "index.html").read_text(encoding="utf-8")):
@@ -391,7 +452,7 @@ def validate_snapshot(stage, previous, cutoff):
              "Не удалось собрать автономную HTML-страницу.")
 
 
-def _stage(root, destination, *, clear_generated=True):
+def _stage(root, destination, *, clear_generated=True, scheduled=False):
     (destination / "scripts").mkdir(parents=True)
     for filename in [step[0] for step in STEPS] + list(SCRIPT_DEPENDENCIES):
         shutil.copy2(root / "scripts" / filename, destination / "scripts" / filename)
@@ -404,11 +465,13 @@ def _stage(root, destination, *, clear_generated=True):
     cooldown = root / ".updates/gotquestions-cooldown.json"
     if cooldown.exists():
         shutil.copy2(cooldown, destination / ".gq-cooldown.json")
-    # All outputs must be produced in this run, not inherited from yesterday.
-    for filename in GENERATED if clear_generated else ():
-        # Keep a source cooldown across runs; --refresh-probe rechecks reachable
-        # observations, but must respect a recent 429 / Retry-After.
-        if filename != "data/gotquestions-source-status.json":
+    # The source probe needs its previous cooldown. The scheduled intersections
+    # step uses its previous receipts as input and produces a new full bundle.
+    retained = {"data/gotquestions-source-status.json"}
+    if scheduled:
+        retained.add("data/team-intersections.json")
+    if clear_generated:
+        for filename in set(GENERATED) - retained:
             (destination / filename).unlink(missing_ok=True)
 
 
@@ -460,12 +523,13 @@ def _publish(root, stage, files=None):
     return files
 
 
-def run_update(root=ROOT, report=None, subprocess_runner=None, now=None, *, parallel=True):
+def run_update(root=ROOT, report=None, subprocess_runner=None, now=None, *, parallel=True, scheduled=False):
     """Refresh independent sources concurrently, then validate and publish.
 
     Exactly one Rating stage and one GotQuestions stage may run at a time.
     Source request pacing and cooldowns are preserved. Tests can use the same
     dependency graph serially with parallel=False for deterministic failures.
+    Only scheduled updates may reuse checked archive source records.
     """
     root = Path(root).resolve()
     instant = now or datetime.now(timezone.utc)
@@ -545,10 +609,10 @@ def run_update(root=ROOT, report=None, subprocess_runner=None, now=None, *, para
             execute_step(number)
 
     try:
-        _stage(root, stage)
+        _stage(root, stage, scheduled=scheduled)
         (stage / ".refresh-context.json").write_text(json.dumps({
             "startedAt": instant.astimezone(timezone.utc).isoformat(timespec="seconds"),
-            "runId": uuid.uuid4().hex}) + "\n", encoding="utf-8")
+            "runId": uuid.uuid4().hex, "mode": "scheduled" if scheduled else "full"}) + "\n", encoding="utf-8")
         if parallel:
             with ThreadPoolExecutor(max_workers=2) as executor:
                 lanes = [executor.submit(rating_lane), executor.submit(execute_step, 7)]
@@ -565,7 +629,7 @@ def run_update(root=ROOT, report=None, subprocess_runner=None, now=None, *, para
         emit(len(STEPS), "Сохранение проверенного снимка", "running")
         files = _publish(root, stage)
         emit(len(STEPS), "Все данные обновлены", "complete")
-        return {"status": "success", "cutoff": cutoff,
+        return {"status": "success", "cutoff": cutoff, "mode": "scheduled" if scheduled else "full",
                 "updatedAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                 "files": len(files), "steps": len(STEPS),
                 "elapsedSeconds": round(time.monotonic() - started_clock, 3),
@@ -594,10 +658,14 @@ def run_update(root=ROOT, report=None, subprocess_runner=None, now=None, *, para
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--scheduled", action="store_true", help="Reuse checked archive records within their scheduled recheck window")
+    args = parser.parse_args()
     try:
         from restore_bootstrap import restore_bootstrap
         restore_bootstrap(ROOT)
-        result = run_update(report=lambda event: print(json.dumps(event, ensure_ascii=False), flush=True))
+        result = run_update(scheduled=args.scheduled,
+                            report=lambda event: print(json.dumps(event, ensure_ascii=False), flush=True))
         print(json.dumps(result, ensure_ascii=False))
     except UpdateError as error:
         print(str(error), file=sys.stderr)

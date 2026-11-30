@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 from fetch_played_questions import build, classify, map_questions, publication_date, valid_cache
+from played_packet_links import question_digest, reviewed_index, shortlist
 
 
 def packet(local=False):
@@ -16,6 +17,55 @@ def packet(local=False):
 
 
 class PlayedQuestionsTests(unittest.TestCase):
+    def test_shortlist_rejects_different_edition_number_and_month(self):
+        game = {"id": 123, "name": "Кубок: июль №5 (асинхрон)", "date": "2026-07-10",
+                "editors": [{"name": "Фёдор Журавлёв"}], "totalQuestions": 36}
+        candidate = {"id": 50, "title": "Кубок: июль №5", "startDate": "2026-07-08", "published": True,
+                     "questionCount": 36, "editors": [{"name": "Фёдор Журавлев"}]}
+        wrong_number = {**candidate, "id": 51, "title": "Кубок: июль №4"}
+        wrong_month = {**candidate, "id": 52, "title": "Кубок: июнь №5"}
+        self.assertEqual([row["packageId"] for row in shortlist(game, [candidate, wrong_number, wrong_month])], [50])
+
+    def test_reviewed_link_requires_confirmation_and_unchanged_order(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "data").mkdir()
+            game = {"id": 123, "name": "Кубок", "date": "2026-11-10", "included": True,
+                    "totalQuestions": 4, "questionQty": [2, 2], "editors": [{"name": "Редактор"}]}
+            history = {"fetchedAt": "2026-11-17T00:00:00Z", "builtAt": "2026-11-17T00:00:00Z",
+                       "cutoff": "2026-11-17", "team": {"id": 1}, "tournaments": [game]}
+            (root / "data/dashboard.json").write_text(json.dumps(history))
+            bridge = root / "data/gotquestions.json"
+            bridge.write_text('{"tournaments": []}')
+            pack = {**packet(), "id": 50, "published": True, "title": "Кубок", "startDate": "2026-11-10",
+                    "questionCount": 4, "editors": game["editors"]}
+            catalog = {"meta": {"fetchedAt": "2026-11-17T00:00:00Z"}, "packages": [pack]}
+            with patch("fetch_played_questions.get_pack") as get_pack:
+                suggestion = build(root, history, catalog)
+                get_pack.assert_not_called()
+            self.assertEqual(suggestion["questions"], [])
+            self.assertEqual(suggestion["tournaments"][0]["reviewCandidates"][0]["packageId"], 50)
+            review = {"tournamentId": 123, "packageId": 50, "reviewedAt": "2026-11-17",
+                      "evidenceUrls": ["https://gotquestions.online/pack/50", "https://rating.chgk.info/tournament/123"],
+                      "note": "Проверенное соответствие для тестового примера",
+                      "questionIdsSha256": question_digest(map_questions(game, pack)[0])}
+            cache = {"pack": pack, "fetchedAt": "2026-11-17T00:00:00Z", "htmlSha256": "a" * 64, "packSha256": "b" * 64}
+            with patch("fetch_played_questions.reviewed_index", return_value=reviewed_index([review])), \
+                    patch("fetch_played_questions.get_pack", return_value=cache):
+                confirmed = build(root, history, catalog)
+                self.assertEqual(confirmed["coverage"]["reviewedGames"], 1)
+                self.assertEqual(confirmed["tournaments"][0]["review"]["evidenceUrls"], review["evidenceUrls"])
+                self.assertEqual([q["questionId"] for q in confirmed["questions"]], [1, 2, 101, 102])
+                pack["tours"][0]["questions"][0]["id"] = 5
+                changed = build(root, history, catalog)
+                self.assertEqual(changed["questions"], [])
+                self.assertEqual(changed["tournaments"][0]["failures"][0]["reason"], "reviewed_tour_lengths_or_question_order_changed")
+                # A new explicit link overrides a reviewed entry.
+                bridge.write_text('{"tournaments": [{"tournamentId":123,"packetIds":[50]}]}')
+                official = build(root, history, catalog)
+                self.assertEqual(official["coverage"]["reviewedGames"], 0)
+                self.assertEqual(official["tournaments"][0]["link"], "official_gotQuestionsTags")
+
     def test_publication_date_requires_actual_valid_timestamp(self):
         for value in ["2026-11-03T10:37:04.000Z", "2026-02-28T00:00:00+03:00"]:
             with self.subTest(value=value):
@@ -158,7 +208,7 @@ class PlayedQuestionsTests(unittest.TestCase):
             if status["status"] == "matched":
                 t = by_id[status["tournamentId"]]
                 self.assertEqual({n for tid, n in keys if tid == t["id"]}, set(range(1, t["totalQuestions"] + 1)))
-                self.assertIn(status["link"], ["official_gotQuestionsTags", "gotquestions_published_rating_tIds"])
+                self.assertIn(status["link"], ["official_gotQuestionsTags", "gotquestions_published_rating_tIds", "reviewed_public_package"])
         for q in data["questions"]:
             self.assertTrue(q["sourceUrl"].endswith("/" + str(q["questionId"])))
             self.assertEqual(len(q["provenance"]["sourcePackSha256"]), 64)

@@ -328,8 +328,7 @@ def main():
         raise RuntimeError("Не удалось выбрать свободный локальный порт")
     url = "http://127.0.0.1:%d/#play" % server.server_port
     print("Дашборд открыт локально: " + url, flush=True)
-    print("Каталог обновляется при открытии и каждые 15 минут. Остановка: Ctrl+C.", flush=True)
-    threading.Thread(target=store.get, daemon=True).start()
+    print("Каталог проверяется во вкладках «Что сыграть» и «Тренировки». Остановка: Ctrl+C.", flush=True)
     if args.open:
         webbrowser.open(url)
     try:

@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.request
 from rating_http import paced_urlopen
+from refresh_policy import RefreshPolicy
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -70,19 +71,25 @@ def main():
     parser.add_argument("--refresh", action="store_true")
     parser.add_argument("--workers", type=int, default=4)
     args = parser.parse_args()
+    policy = RefreshPolicy.from_root(args.root)
     history = json.loads((args.root / "data/dashboard.json").read_text(encoding="utf-8"))
-    ids = sorted({row["id"] for row in history["tournaments"]})
+    games = {row["id"]: row for row in history["tournaments"]}
+    ids = sorted(games)
     target = args.root / "data/team-intersections.json"
     previous = json.loads(target.read_text(encoding="utf-8")) if target.exists() else {}
     records = {row["id"]: row for row in previous.get("tournaments", []) if row.get("id") in ids}
     errors = []
-    to_fetch = [tournament_id for tournament_id in ids if args.refresh or tournament_id not in records]
+    to_fetch = []
+    for tournament_id, game in sorted(games.items()):
+        record = records.get(tournament_id)
+        if record is None or args.refresh and not reusable(record, game, policy):
+            to_fetch.append(tournament_id)
     with ThreadPoolExecutor(max_workers=max(1, min(4, args.workers))) as pool:
         pending = {pool.submit(fetch, tournament_id): tournament_id for tournament_id in to_fetch}
         for job in as_completed(pending):
             tournament_id = pending[job]
             try:
-                records[tournament_id] = job.result()
+                records[tournament_id] = {**job.result(), "refreshRunId": policy.run_id}
             except Exception as error:
                 errors.append({"id": tournament_id, "error": str(error)[:300], "at": now()})
     bundle = {"schemaVersion": 1, "fetchedAt": now(), "teamId": history["team"]["id"],
@@ -92,6 +99,9 @@ def main():
               "complete": len(records) == len(ids) and not errors,
               "tournaments": [records[tournament_id] for tournament_id in ids if tournament_id in records],
               "errors": errors}
+    if policy.scheduled:
+        bundle["refresh"] = {"mode": "scheduled", "checkedTournaments": len(to_fetch) - len(errors),
+                             "reusedTournaments": len(ids) - len(to_fetch)}
     write_json(target, bundle)
     write_json(args.root / "team-intersections.js", bundle, javascript=True)
     print(json.dumps({"tournaments": len(bundle["tournaments"]),
@@ -99,6 +109,15 @@ def main():
                       "edges": sum(len(row["relatedIds"]) for row in records.values()),
                       "errors": errors, "complete": bundle["complete"]}, ensure_ascii=False))
     return 0 if bundle["complete"] else 1
+
+
+def reusable(record, game, policy):
+    if record.get("sourceUrl") != f"{API}/tournaments/{game['id']}/intersections":
+        return False
+    ids = record.get("relatedIds")
+    return (isinstance(ids, list) and all(type(value) is int and value > 0 and value != game["id"] for value in ids)
+            and ids == sorted(set(ids))
+            and policy.reuse_game(game, record.get("sourceFetchedAt")))
 
 
 if __name__ == "__main__":

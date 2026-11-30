@@ -79,6 +79,19 @@ class PagesBuildTests(unittest.TestCase):
         changed_settings = P.build_pages(self.root, repository="Another/dashboard", published_at=self.published)
         self.assertNotEqual(changed_html["version"], changed_settings["version"])
 
+    def test_deferred_data_is_published_with_its_integrity_check(self):
+        index = self.root / "index.html"
+        marker = '<script type="application/json" data-view-src="training-data.js" data-view-global="SAMURAI_TRAINING_DATA" data-views="training"></script>'
+        index.write_text(index.read_text().replace("</body>", marker + "\n</body>"))
+        result = self.build()
+        output = self.root / "_site"
+        page = (output / "index.html").read_text()
+        self.assertTrue((output / "training-data.js").is_file())
+        self.assertIn(f'data-view-src="training-data.js?v={result["version"]}"', page)
+        self.assertRegex(page, r'data-view-integrity="sha256-[A-Za-z0-9+/]{43}="')
+        self.assertNotIn('<script src="training-data.js', page)
+        self.assertRegex(result["catalogVersion"], r"^[0-9a-f]{64}$")
+
     def test_incomplete_snapshot_leaves_previous_artifact_intact(self):
         self.build()
         original = self.contents(self.root / "_site")

@@ -168,6 +168,14 @@ def build(root=ROOT):
                     "Теги пересекаются; суммы долей и количества вопросов по тегам могут превышать 100% и число вопросов."]}}
 
 
+def browser_topics(result):
+    """Retain evidence for played questions, where the site displays it."""
+    return {**result, "training": {
+        question_id: {"tags": row["tags"], "status": row["status"]}
+        for question_id, row in result["training"].items()
+    }}
+
+
 def publish(root, result):
     root = Path(root)
     path = root / "data/topic-tags.json"
@@ -176,7 +184,8 @@ def publish(root, result):
     temporary = path.with_suffix(".json.tmp")
     temporary.write_text(encoded + "\n", encoding="utf-8")
     temporary.replace(path)
-    javascript = "window.SAMURAI_TOPICS = " + encoded.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + ";\n"
+    browser_json = json.dumps(browser_topics(result), ensure_ascii=False, separators=(",", ":"))
+    javascript = "window.SAMURAI_TOPICS = " + browser_json.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029") + ";\n"
     js_path = root / "topic-tags-data.js"
     temporary = js_path.with_suffix(".js.tmp")
     temporary.write_text(javascript, encoding="utf-8")

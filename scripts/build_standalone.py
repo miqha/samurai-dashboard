@@ -13,10 +13,13 @@ ROOT = Path(__file__).resolve().parents[1]
 
 def main(root=ROOT):
     root = Path(root)
-    if 'topic-tags-data.js' in (root / "index.html").read_text(encoding="utf-8"):
+    html = (root / "index.html").read_text(encoding="utf-8")
+    if 'topic-tags-data.js' in html:
         from topic_snapshot import ensure_topics
         ensure_topics(root)
-    html = (root / "index.html").read_text(encoding="utf-8")
+    # The portable file includes the data up front and never fetches local JS.
+    html = re.sub(r'<script type="application/json" data-view-src="([^"]+)" data-view-global="[^"]+" data-views="[^"]+"></script>',
+                  r'<script src="\1"></script>', html)
     for filename in re.findall(r'<link rel="stylesheet" href="([^"]+)">', html):
         css = (root / filename).read_text(encoding="utf-8")
         html = html.replace(f'<link rel="stylesheet" href="{filename}">', '<style>\n' + css + '\n</style>')

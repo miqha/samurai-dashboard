@@ -11,6 +11,7 @@ from html.parser import HTMLParser
 import json
 import math
 import re
+from unicodedata import normalize
 from urllib.parse import urljoin, urlparse
 
 GQ = "https://gotquestions.online"
@@ -177,6 +178,68 @@ def plain_text(value):
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+_ACCEPTANCE_INSTRUCTION = re.compile(
+    r"\b(?:не|если|кроме|только|люб(?:ой|ая|ое|ые|ого|ому|ую|ым|ом|ых|ыми)|"
+    r"вместо|например|либо|или|без|также|можно|долж\w*|"
+    r"точн\w*|ответ\w*|вариант\w*|зач[её]т\w*|допуст\w*|принима\w*|"
+    r"порядк\w*|падеж\w*|синоним\w*|смысл\w*|формулиров\w*|"
+    r"упомин\w*|уточн[её]н\w*|поясн[её]н\w*|ошиб\w*|граммат\w*|"
+    r"числе|форме|перевод\w*|написан\w*|друг\w*|проч\w*|"
+    r"фамилии|инициал\w*|имени|услови\w*|искажен\w*|отклонен\w*|"
+    r"опечат\w*|узнаваем\w*|орфограф\w*|спорн\w*|кириллицей|латиницей|"
+    r"угодно|відповід\w*|синонім\w*|будь[- ]як\w*|за\s+змістом|"
+    r"answers?|synonyms?|variants?|if|in\s+(?:any|plural|singular)|"
+    r"то\s+же|в\s+меру|в\s+\w+\s+роде|на\s+\w+\s+языке|"
+    r"по\s+(?:слов\w*|букв\w*|указани\w*|описани\w*))\b",
+    re.I,
+)
+_LITERAL_ANSWER = re.compile(r"[\w\u0300-\u036f+&'’‐‑–\- ]+")
+_OUTER_QUOTES = {'«': '»', '"': '"', '“': '”', '„': '“', '‘': '’'}
+
+
+def explicit_accepted_answers(answer, accepted_text, rejected_text, *, simple_question=True):
+    """Extract literal alternate answers from one unambiguous source field.
+
+    The field can also contain grading instructions. Keep that entire field
+    for a person's review if it is conditional, multipart, or accompanied by
+    a separate rejection note. Commas can separate parts of a single answer,
+    so only lists of single words or individually quoted variants are split.
+    """
+    if not (simple_question and answer and accepted_text) or rejected_text:
+        return []
+    if (len(accepted_text) > 250 or re.search(r"[,;\n]|\d[.)]\s", answer)
+            or "\n" in accepted_text or "..." in accepted_text or "…" in accepted_text
+            or _ACCEPTANCE_INSTRUCTION.search(accepted_text)):
+        return []
+
+    separator = ";" if ";" in accepted_text else ","
+    parts = accepted_text.split(separator)
+    if not 1 <= len(parts) <= 8:
+        return []
+    if len(parts) > 1:
+        if re.search(r"\b(?:и|and)\b", answer, re.I):
+            return []  # A list may be an instruction to replace separate components.
+        if separator == "," and len(answer.split()) > 1:
+            return []
+    seen = {normalize("NFC", " ".join(answer.split())).lower().replace("ё", "е").rstrip(".!?").strip()}
+    result = []
+    for raw in parts:
+        candidate = raw.strip().rstrip(".!?").strip()
+        quoted = (len(candidate) > 1 and _OUTER_QUOTES.get(candidate[0]) == candidate[-1])
+        if quoted:
+            candidate = candidate[1:-1].strip()
+        if not _LITERAL_ANSWER.fullmatch(candidate) or not any(c.isalnum() for c in candidate):
+            return []
+        if separator == "," and len(parts) > 1 and not quoted:
+            if " " in candidate or not any(c.isalpha() for c in candidate):
+                return []  # Ambiguous comma-separated phrases and numbers stay whole.
+        key = normalize("NFC", candidate).lower().replace("ё", "е").rstrip(".!?").strip()
+        if key not in seen:
+            seen.add(key)
+            result.append(candidate)
+    return result
+
+
 def _number(value, lower=None, upper=None):
     if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
         return None
@@ -327,6 +390,8 @@ def normalize_pack(pack, window_start=None, window_end=None, fetched_at=None):
                 text = "Вопрос содержит приложение."
             authors = _people(question.get("authors"))
             answer = plain_text(question.get("answer"))
+            accepted_text = plain_text(question.get("zachet"))
+            rejected_text = plain_text(question.get("nezachet"))
             # These arrays are parallel observations in the published packet.
             # Never derive a question's difficulty from the packet trueDL or
             # reconstruct a missing denominator from a rounded percentage.
@@ -345,12 +410,15 @@ def normalize_pack(pack, window_start=None, window_end=None, fetched_at=None):
                         "correctAnswers": successes, "teamsCount": count, "rate": successes / count,
                         "trueDl": _number(difficulties[index], 0, 10) if len(difficulties) == len(counts) else None})
             category = classify(question)
+            accepted_answers = explicit_accepted_answers(
+                answer, accepted_text, rejected_text, simple_question=category["format"] == "ordinary",
+            )
             questions.append({"id": "gq-pack-" + str(identifier) + "-question-" + str(qid),
                               "canonicalQuestionId": qid, "number": question.get("number"),
                               "printedNumber": question.get("number"), "ordinal": len(questions) + 1,
                               "text": text, "mainText": main, "handoutText": handout, "answer": answer,
-                              "acceptedAnswers": [], "acceptedText": plain_text(question.get("zachet")),
-                              "rejectedText": plain_text(question.get("nezachet")), "comment": plain_text(question.get("comment")),
+                              "acceptedAnswers": accepted_answers, "acceptedText": accepted_text,
+                              "rejectedText": rejected_text, "comment": plain_text(question.get("comment")),
                               "sources": plain_text(question.get("source")), "note": plain_text(question.get("note")),
                               "form": plain_text(question.get("form")), "authors": authors, "package": package,
                               "classification": {key: category[key] for key in ("handout", "format", "forms")},

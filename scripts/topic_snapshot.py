@@ -21,7 +21,7 @@ def require(value, message):
 
 
 def validate_topics(root):
-    from build_topic_tags import classifier_fingerprint
+    from build_topic_tags import browser_topics, classifier_fingerprint
     root = Path(root)
     bundle = read(root / "data/topic-tags.json")
     bank = read(root / "data/training.json")
@@ -78,7 +78,7 @@ def validate_topics(root):
     require(all(coverage.get(name) == value for name, value in expected.items()), "Не сходятся счётчики охвата тем")
     javascript = (root / "topic-tags-data.js").read_text(encoding="utf-8")
     match = re.search(r"window\.SAMURAI_TOPICS\s*=\s*(\{.*\})\s*;\s*$", javascript, re.S)
-    require(match is not None and json.loads(match[1].replace("<\\/", "</")) == bundle,
+    require(match is not None and json.loads(match[1].replace("<\\/", "</")) == browser_topics(bundle),
             "Разметка JSON и данные страницы различаются")
     return bundle
 

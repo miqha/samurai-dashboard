@@ -13,7 +13,7 @@ import time
 import urllib.error
 import urllib.request
 from rating_http import paced_urlopen
-from refresh_http import refresh_run_id
+from refresh_policy import RefreshPolicy
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = ROOT / "data" / "team-difficulty.json"
@@ -58,20 +58,19 @@ def fetch(tournament):
 
 
 def from_refreshed_metadata(tournament, history, root=ROOT):
-    """Reuse this refresh's exact response, never an older metadata cache.
+    """Reuse the metadata receipt selected by the history update.
 
     fetch_data retains all bridge fields in its sanitized metadata. Matching
-    the history receipt and the run marker ties reuse to an actual successful
-    request in this run; mere file presence or unchanged lastEditDate does not.
+    the history receipt and the run marker verifies source freshness. Bounded
+    archive reuse applies only to explicitly scheduled runs.
     """
-    marker = json.loads((root / ".refresh-context.json").read_text(encoding="utf-8"))
-    started = marker["startedAt"]
+    policy = RefreshPolicy.from_root(root)
     cached = json.loads((root / "data/raw" / f"{tournament['id']}-meta.json").read_text(encoding="utf-8"))
     data, fetched = cached.get("data") or {}, cached.get("fetchedAt")
     receipt = (tournament.get("sourceFetchedAt") or {}).get("metadata")
-    if (not isinstance(started, str) or not isinstance(fetched, str) or fetched < started
-            or cached.get("refreshRunId") != refresh_run_id(root)
-            or marker.get("runId") is None
+    freshly_checked = policy.checked_this_run(fetched, cached.get("refreshRunId"))
+    reused_archive = policy.reuse_game(tournament, fetched)
+    if (not (freshly_checked or reused_archive)
             or receipt != fetched or data.get("id") != tournament["id"]
             or cached.get("source") != API + "/tournaments/" + str(tournament["id"])
             or any(key not in data for key in ("trueDL", "difficultyForecast", "gotQuestionsTags"))):

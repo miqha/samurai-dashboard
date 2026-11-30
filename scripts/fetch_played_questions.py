@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Join played Rating questions to public GotQuestions records, conservatively.
 
-Links are exact official gotQuestionsTags or public GotQuestions tIds. Absolute
-numbers must be a complete unique 1..N sequence (zero is a warm-up), or explicit
-tour/local numbers must exactly match Rating's tour lengths. No title matching.
+Links come from official gotQuestionsTags, public GotQuestions tIds, or the
+tracked review registry. Title, date and editor matches suggest candidates for
+review. The full 1..N positions or explicit tour/local numbering must agree.
 """
 
 import argparse
@@ -19,9 +19,11 @@ from urllib.request import Request, urlopen
 from dashboard_time import MOSCOW
 
 from gotquestions_public import extract_pack, plain_text, _people
+from played_packet_links import reviewed_index, shortlist, verified_order
 from question_types import classify
 from fetch_training_year import unresolved_reference, Pacer
 from refresh_http import refresh_payload, refresh_run_id
+from refresh_policy import RefreshPolicy
 from training_year_catalog import build_catalog, download_page, search_result, search_url
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -92,17 +94,19 @@ def valid_cache(path, identifier):
         return None
 
 
-def get_pack(root, identifier, refresh=False, refreshed_after=None, pacer=None):
+def get_pack(root, identifier, refresh=False, refreshed_after=None, pacer=None, catalog_row=None):
     annual = valid_cache(root / f"data/training-year-sources/packs/{identifier}.json", identifier)
     own_path = root / f"data/played-question-sources/packs/{identifier}.json"
     own = valid_cache(own_path, identifier)
     checked_at = lambda value: value.get("checkedAt", value.get("fetchedAt", ""))
     cached = max((x for x in (annual, own) if x), key=checked_at, default=None)
     run_id = refresh_run_id(root)
-    # The updater refreshes the annual archive immediately before this step.
-    # Reuse only records retrieved in this run; older matched packs are fetched.
+    # The annual archive runs first. A full refresh requires a receipt from
+    # this run. Scheduled updates may also reuse a verified archival receipt.
     if cached and (not refresh or (refreshed_after and checked_at(cached) >= refreshed_after
                                   and (not run_id or cached.get("refreshRunId") == run_id))):
+        return cached
+    if refresh and RefreshPolicy.from_root(root).reuse_pack(cached, identifier, catalog_row):
         return cached
     if not refresh:
         raise ValueError(f"Missing public pack {identifier}; run --refresh")
@@ -208,18 +212,30 @@ def map_questions(tournament, pack):
 def build(root, history, catalog, refresh=False, refreshed_after=None):
     bridge = read(root / "data/gotquestions.json")
     official = {row["tournamentId"]: row.get("packetIds", []) for row in bridge.get("tournaments", [])}
+    reviews = reviewed_index()
+    overlap_path = root / "data/team-intersections.json"
+    overlap = {row["id"]: row.get("relatedIds", []) for row in read(overlap_path).get("tournaments", [])} if overlap_path.exists() else {}
     source_links = {}
+    catalog_by_id = {}
     for pack in catalog["packages"]:
+        catalog_by_id[pack["id"]] = pack
         for tournament_id in pack.get("tIds", []):
             source_links.setdefault(tournament_id, set()).add(pack["id"])
     rows, statuses, loaded = [], [], {}
     included = [t for t in history["tournaments"] if t.get("included")]
-    needed = sorted({p for t in included for p in set(official.get(t["id"], [])) | source_links.get(t["id"], set())})
+    pairs = {}
+    for tournament in included:
+        tid = tournament["id"]
+        published = set(official.get(tid, [])) | source_links.get(tid, set())
+        # Any newly published exact link takes precedence over a manual entry.
+        pairs[tid] = published or ({reviews[tid]["packageId"]} if tid in reviews else set())
+    needed = sorted(set().union(*pairs.values()))
     pacer = Pacer(root=root)
     # Fresh annual hits return immediately; pace only real network requests.
     # Three workers hide response latency with at most two starts per second.
     with ThreadPoolExecutor(max_workers=3) as executor:
-        futures = {executor.submit(get_pack, root, identifier, refresh, refreshed_after, pacer): identifier for identifier in needed}
+        futures = {executor.submit(get_pack, root, identifier, refresh, refreshed_after, pacer,
+                                   catalog_by_id.get(identifier)): identifier for identifier in needed}
         for index, future in enumerate(as_completed(futures), 1):
             identifier = futures[future]
             try:
@@ -232,28 +248,41 @@ def build(root, history, catalog, refresh=False, refreshed_after=None):
             if index % 10 == 0 or index == len(needed):
                 print(f"Played questions: public pack {index}/{len(needed)}", flush=True)
     for t in included:
-        ids = sorted(set(official.get(t["id"], [])) | source_links.get(t["id"], set()))
+        tid = t["id"]
+        ids = sorted(pairs[tid])
         candidates, failures = [], []
         for identifier in ids:
             cached = loaded[identifier]
             pack = cached["pack"]
-            link = "official_gotQuestionsTags" if identifier in official.get(t["id"], []) else "gotquestions_published_rating_tIds"
-            if link != "official_gotQuestionsTags" and t["id"] not in pack.get("tIds", []):
+            if identifier in official.get(tid, []):
+                link = "official_gotQuestionsTags"
+            elif identifier in source_links.get(tid, set()):
+                link = "gotquestions_published_rating_tIds"
+            else:
+                link = "reviewed_public_package"
+            if link == "gotquestions_published_rating_tIds" and tid not in pack.get("tIds", []):
                 failures.append({"packageId": identifier, "reason": "catalog_and_pack_rating_links_disagree"})
                 continue
             mapping, method = map_questions(t, pack)
+            if mapping and link == "reviewed_public_package" and not verified_order(reviews[tid], t, mapping):
+                failures.append({"packageId": identifier, "reason": "reviewed_tour_lengths_or_question_order_changed"})
+                continue
             if mapping:
                 candidates.append((identifier, cached, mapping, method, link))
             else:
                 failures.append({"packageId": identifier, "reason": method})
         status = {"tournamentId": t["id"], "name": t["name"], "questionCount": t["totalQuestions"], "packageIds": ids, "failures": failures}
         if len(candidates) != 1:
-            status.update(status="ambiguous" if len(candidates) > 1 else "unmatched", reason="multiple_verified_packets" if len(candidates) > 1 else "no_exact_question_mapping" if ids else "no_published_rating_packet_link", matchedQuestions=0)
+            status.update(status="ambiguous" if len(candidates) > 1 else "unmatched",
+                          reason="multiple_verified_packets" if len(candidates) > 1 else "no_exact_question_mapping" if ids else "no_published_rating_packet_link",
+                          matchedQuestions=0, reviewCandidates=shortlist(t, catalog["packages"], overlap.get(tid, [])))
             statuses.append(status)
             continue
         identifier, cached, mapped, method, link = candidates[0]
         status.update(status="matched", packageId=identifier, mapping=method, link=link, matchedQuestions=len(mapped),
                       publishedAt=publication_date(cached["pack"].get("pubDate")))
+        if link == "reviewed_public_package":
+            status["review"] = reviews[tid]
         statuses.append(status)
         for position, q, tour in mapped:
             classes = classify(q)
@@ -270,10 +299,13 @@ def build(root, history, catalog, refresh=False, refreshed_after=None):
                          "publishedQuestions": sum(t["totalQuestions"] for t in included), "matchedQuestions": len(rows),
                          "unmatchedGames": sum(s["status"] == "unmatched" for s in statuses), "ambiguousGames": sum(s["status"] == "ambiguous" for s in statuses),
                          "loadedPackages": len(loaded),
+                         "reviewedGames": sum(s.get("link") == "reviewed_public_package" for s in statuses),
+                         "gamesWithReviewCandidates": sum(bool(s.get("reviewCandidates")) for s in statuses),
                          "matchedGamesWithPublicationDate": sum(s["status"] == "matched" and s.get("publishedAt") is not None for s in statuses)},
             "methodology": [
                 "Дата публикации пакета — только проверенное поле pubDate самого точно сопоставленного пакета GotQuestions; время скачивания, проверки и порядок каталога не заменяют неизвестную дату.",
-                "Сопоставление только по опубликованной связи ID турнира и пакета: официальный gotQuestionsTags или tIds GotQuestions; названия не используются.",
+                "Сопоставление опирается на gotQuestionsTags, tIds GotQuestions или подтверждённую по открытым источникам запись в реестре. Для записи реестра проверяется длина каждого тура и последовательность ID вопросов.",
+                "Название, даты, редакторы и пересечения в Rating помогают искать кандидатов. Их вопросы учитываются только после подтверждения связи и нумерации.",
                 "Номер вопроса подтверждается полным уникальным рядом 1…N либо точными номерами туров и вопросов. Нулевые разминочные вопросы и явно названные запасные/дополнительные туры и перестрелка исключаются только при полном совпадении основных вопросов. Дуплет/блиц считается одним вопросом рейтинговой маски.",
                 "Раздатка определяется по непустым полям razdatkaText, razdatkaPic, razdatkaPicGeneric источника. Отсутствие поля означает «без раздатки в записи».",
                 "Формат определяется явным указанием дуплета/блица/тетраблица в начале текста или примечании; смешанные и другие составные форматы выделены отдельно. «Обычный» означает отсутствие такого указания.",

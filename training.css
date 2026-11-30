@@ -18,6 +18,9 @@
 .training-topic-table th { white-space:nowrap; }
 .training-topic-table .training-inline { white-space:nowrap; }
 .training-topic-table .training-inline:disabled { opacity:.4; cursor:default; }
+.training-focus { margin:16px 0; }
+.training-focus p { margin:6px 0; }
+.training-focus-actions { display:flex; flex-wrap:wrap; gap:6px 16px; margin-top:8px; }
 .training-review-topics { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:12px 0 16px; font-size:11px; color:#728064; }
 .training-topic-pill { display:inline-block; border:1px solid #d4ddc6; border-radius:999px; padding:4px 9px; background:#edf2e4; color:#526b3c; font-size:11px; line-height:1.25; }
 @media (max-width:900px) { .training-topic-charts { grid-template-columns:minmax(0,1fr); gap:12px; } .training-topic-chart { height:310px; } }

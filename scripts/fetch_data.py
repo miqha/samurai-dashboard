@@ -17,6 +17,7 @@ import urllib.error
 import urllib.request
 from rating_http import paced_urlopen
 from refresh_http import refresh_run_id
+from refresh_policy import RefreshPolicy
 
 API = "https://api.rating.chgk.info"
 TEAM_ID = 100321
@@ -79,12 +80,22 @@ def now():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def load_rating_cache(path, filename):
+    try:
+        cache = json.loads((RAW / filename).read_text())
+        if cache.get("schemaVersion") == VERSION and cache.get("source") == API + path and "data" in cache:
+            return cache
+    except (OSError, ValueError, AttributeError):
+        pass
+    return None
+
+
 def cache_fetch(path, filename, cleaner, refresh=False):
     target = RAW / filename
-    if target.exists() and not refresh:
-        cache = json.loads(target.read_text())
-        if cache.get("schemaVersion") == VERSION:
-            return cache
+    if not refresh:
+        cached = load_rating_cache(path, filename)
+        if cached is not None:
+            return cached
     last_error = None
     for attempt in range(5):
         try:
@@ -199,12 +210,38 @@ def derive(meta, rows, cutoff):
     }
 
 
+def tournament_resources(tournament_id):
+    route = f"/tournaments/{tournament_id}"
+    return {
+        "meta": (route, f"{tournament_id}-meta.json", metadata),
+        "results": (route + "/results?includeTeamMembers=1&includeMasksAndControversials=1&includeRatingB=1",
+                    f"{tournament_id}-results.json", results),
+    }
+
+
+def reuse_tournament(tournament_id, resources, policy, cutoff):
+    if not policy.scheduled:
+        return False
+    metadata = load_rating_cache(*resources["meta"][:2])
+    results = load_rating_cache(*resources["results"][:2])
+    if not metadata or not results:
+        return False
+    try:
+        if metadata["data"]["id"] != tournament_id:
+            return False
+        game = derive(metadata["data"], results["data"], cutoff)
+        return all(policy.reuse_game(game, cache.get("fetchedAt")) for cache in (metadata, results))
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--refresh", action="store_true", help="Refresh all public API caches")
     parser.add_argument("--cutoff", default="2026-11-07", help="Last dashboard date, YYYY-MM-DD")
     parser.add_argument("--workers", type=int, default=5)
     args = parser.parse_args()
+    policy = RefreshPolicy.from_root(ROOT)
     datetime.strptime(args.cutoff, "%Y-%m-%d")
     RAW.mkdir(parents=True, exist_ok=True)
     team = cache_fetch(f"/teams/{TEAM_ID}", "team.json", team_card, args.refresh)
@@ -214,8 +251,10 @@ def main():
     jobs = []
     with ThreadPoolExecutor(max_workers=max(1, min(6, args.workers))) as pool:
         for tid in ids:
-            jobs.append(("meta", tid, pool.submit(cache_fetch, f"/tournaments/{tid}", f"{tid}-meta.json", metadata, args.refresh)))
-            jobs.append(("results", tid, pool.submit(cache_fetch, f"/tournaments/{tid}/results?includeTeamMembers=1&includeMasksAndControversials=1&includeRatingB=1", f"{tid}-results.json", results, args.refresh)))
+            resources = tournament_resources(tid)
+            refresh = args.refresh and not reuse_tournament(tid, resources, policy, args.cutoff)
+            for kind, resource in resources.items():
+                jobs.append((kind, tid, pool.submit(cache_fetch, *resource, refresh)))
         lookup = {job: (kind, tid) for kind, tid, job in jobs}
         for index, job in enumerate(as_completed(lookup), 1):
             kind, tid = lookup[job]
@@ -231,6 +270,8 @@ def main():
         if tid in metadata_cache and tid in result_cache:
             t = derive(metadata_cache[tid]["data"], result_cache[tid]["data"], args.cutoff)
             t["sourceFetchedAt"] = {"metadata": metadata_cache[tid]["fetchedAt"], "results": result_cache[tid]["fetchedAt"]}
+            t["sourceRefreshRunId"] = {"metadata": metadata_cache[tid].get("refreshRunId"),
+                                       "results": result_cache[tid].get("refreshRunId")}
             tournaments.append(t)
     tournaments.sort(key=lambda t: (t.get("date") or "", t["id"]))
     included = [t for t in tournaments if t["included"]]
@@ -250,6 +291,17 @@ def main():
     data = {"schemaVersion": VERSION, "team": team["data"], "fetchedAt": max(all_fetched), "builtAt": now(), "cutoff": args.cutoff,
             "source": {"api": API, "team": f"https://rating.chgk.info/team/{TEAM_ID}", "site": "https://rating.chgk.org", "cacheFirstFetchedAt": min(all_fetched)},
             "tournaments": tournaments, "coverage": coverage}
+    if policy.scheduled:
+        checked = sum(all(policy.checked_this_run(
+            t["sourceFetchedAt"][part], t["sourceRefreshRunId"][part]) for part in ("metadata", "results"))
+                      for t in tournaments)
+        data["source"]["refresh"] = {
+            "mode": "scheduled", "checkedTournaments": checked,
+            "reusedTournaments": len(tournaments) - checked,
+            "archiveOldestCheckedAt": min((checked_at for t in tournaments
+                for part, checked_at in t["sourceFetchedAt"].items()
+                if not policy.checked_this_run(checked_at, t["sourceRefreshRunId"][part])), default=None),
+        }
     serialized = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     (ROOT / "data" / "dashboard.json").write_text(serialized + "\n")
     (ROOT / "data.js").write_text("// Public data snapshot. Regenerate with scripts/fetch_data.py.\nwindow.SAMURAI_DATA = " + serialized.replace("</", "<\\/") + ";\n")

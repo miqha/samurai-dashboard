@@ -44,7 +44,7 @@ jobs:
 
       # Restore a coherent last-successful snapshot, including the latest history
       # used by the updater's regression guard. Cache eviction is safe: the
-      # bootstrap contains a complete seed and every source is refreshed again.
+      # bootstrap contains a complete seed and due records are checked again.
       - name: Restore last successful snapshot and source caches
         id: snapshot-cache
         uses: actions/cache/restore@v4
@@ -84,9 +84,14 @@ jobs:
 
       # A failed refresh stops publication. The last successful Pages deployment
       # remains online; the seed snapshot is never published as a fallback.
-      - name: Update every data source and validate snapshot
+      - name: Update data sources and validate snapshot
         id: update
-        run: python3 scripts/update_dashboard.py
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == schedule ]]; then
+            python3 scripts/update_dashboard.py --scheduled
+          else
+            python3 scripts/update_dashboard.py
+          fi
 
       - name: Build clean static website
         run: python3 scripts/build_pages.py --output _site

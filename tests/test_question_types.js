@@ -23,6 +23,21 @@ assert.equal(Q.summarize(data, [{ ...game, id: 2 }]).coverage.comparableQuestion
 const two = { ...game, totalQuestions: 2, mask: '10', canceledQuestions: [], fieldCounts: [1, 100], fieldSuccesses: [1, 0] };
 const weighted = Q.summarize(data, [two]).groups.format[0];
 assert.equal(weighted.fieldRate, .5, 'Equal weight per question, not pooled opponent responses');
+const mount = { innerHTML: '', querySelectorAll: () => [], querySelector: () => ({}) };
+global.document = { querySelector: () => mount };
+Q.render({
+  data: { questions: rows, tournaments: [{ tournamentId: 1, name: 'A', status: 'unmatched',
+    reason: 'no_published_rating_packet_link', reviewCandidates: [
+      { packageId: 42, name: 'Кандидат <B>', questionCount: 40, daysBetweenStarts: 2, commonEditors: ['Редактор'] },
+      { packageId: 'javascript:alert(1)', name: 'Неверный ID' },
+    ] }] },
+  selected: [game], base: () => ({}), chart: () => {},
+});
+delete global.document;
+assert.match(mount.innerHTML, /https:\/\/gotquestions\.online\/pack\/42/);
+assert.match(mount.innerHTML, /Кандидат &lt;B&gt;/);
+assert.match(mount.innerHTML, /пока исключены из статистики/);
+assert.doesNotMatch(mount.innerHTML, /javascript:|Неверный ID/);
 const root = path.join(__dirname, '..');
 if (fs.existsSync(path.join(root, 'data/played-questions.json'))) {
   const actual = JSON.parse(fs.readFileSync(path.join(root, 'data/played-questions.json')));
