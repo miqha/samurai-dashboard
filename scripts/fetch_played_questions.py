@@ -24,7 +24,8 @@ from question_types import classify
 from fetch_training_year import unresolved_reference, Pacer
 from refresh_http import refresh_payload, refresh_run_id
 from refresh_policy import RefreshPolicy
-from training_year_catalog import build_catalog, download_page, search_result, search_url
+from training_year_catalog import (MAX_PAGES, InconsistentSearchPagination, build_catalog, download_page,
+                                   search_result, search_url)
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = 1
@@ -45,6 +46,26 @@ def write(path, value):
     tmp.replace(path)
 
 
+def download_discovery_pages(start, end, sort_direction):
+    payloads = []
+    for page in range(1, MAX_PAGES + 2):
+        if page > 1:
+            time.sleep(1.5)
+        try:
+            payload = download_page(search_url(start, end, page, sort_direction=sort_direction))
+            result = search_result(payload)
+        except (OSError, ValueError, RuntimeError) as error:
+            raise ValueError(f"GotQuestions played catalogue page {page}: {type(error).__name__}") from error
+        payloads.append(payload)
+        if page == 1:
+            total_pages = result["metadata"]["totalPages"]
+            if total_pages > MAX_PAGES:
+                raise ValueError("Public search exceeds maximum supported pages")
+        if page >= max(1, total_pages + 1):
+            break
+    return payloads
+
+
 def discovery_catalog(root, history, refresh=False):
     """Separate history-wide public catalogue; never overwrite the training year."""
     target = root / "data/played-questions-catalog.json"
@@ -57,18 +78,19 @@ def discovery_catalog(root, history, refresh=False):
         return read(root / "data/training-year-catalog.json")
     start = min(t["date"][:10] for t in history["tournaments"])
     end = datetime.now(MOSCOW).date().isoformat()
-    payloads, total_pages = [], None
-    for page in range(1, 102):
-        if page > 1:
+    # Tied publication dates can produce overlaps between source pages. Fetch
+    # a whole new catalogue in the opposite order if the first is inconsistent.
+    for sort_direction in ("asc", "desc"):
+        payloads = download_discovery_pages(start, end, sort_direction)
+        try:
+            result = build_catalog(payloads, start, end, fetched_at=now(), sort_direction=sort_direction)
+        except InconsistentSearchPagination:
+            if sort_direction == "desc":
+                raise
+            print("GotQuestions played catalogue pagination inconsistent; retrying with reverse sort", flush=True)
             time.sleep(1.5)
-        payload = download_page(search_url(start, end, page))
-        result = search_result(payload)
-        payloads.append(payload)
-        if total_pages is None:
-            total_pages = result["metadata"]["totalPages"]
-        if page >= max(1, total_pages + 1):
+        else:
             break
-    result = build_catalog(payloads, start, end, fetched_at=now())
     folder = root / "data/played-question-sources/catalog"
     folder.mkdir(parents=True, exist_ok=True)
     for page, payload in enumerate(payloads, 1):
@@ -240,11 +262,11 @@ def build(root, history, catalog, refresh=False, refreshed_after=None):
             identifier = futures[future]
             try:
                 loaded[identifier] = future.result()
-            except Exception:
+            except Exception as error:
                 pacer.stopped.set()
                 for pending in futures:
                     pending.cancel()
-                raise
+                raise ValueError(f"GotQuestions played pack #{identifier}: {type(error).__name__}") from error
             if index % 10 == 0 or index == len(needed):
                 print(f"Played questions: public pack {index}/{len(needed)}", flush=True)
     for t in included:

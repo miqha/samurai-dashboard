@@ -5,15 +5,89 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import parse_qs, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
-from fetch_played_questions import build, classify, map_questions, publication_date, valid_cache
+from fetch_played_questions import build, classify, discovery_catalog, map_questions, publication_date, valid_cache
 from played_packet_links import question_digest, reviewed_index, shortlist
+from training_year_catalog import InconsistentSearchPagination
+from test_training_year_catalog import package as search_package, page as search_page
 
 
 def packet(local=False):
     return {"tours": [{"number": k + 1, "questions": [
         {"id": k * 100 + i + 1, "number": i + 1 if local else k * 2 + i + 1, "text": "Вопрос"} for i in range(2)]} for k in range(2)]}
+
+
+def catalogue_pages(first_ids, last_id):
+    return [search_page([search_package(i) for i in first_ids], total=101),
+            search_page([search_package(last_id)], number=2, total=101),
+            search_page([], number=3)]
+
+
+def search_request(url):
+    query = parse_qs(urlsplit(url).query)
+    return query["sortDirection"][0], int(query["page"][0])
+
+
+class PlayedCatalogueDiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.history = {"tournaments": [{"date": "2025-11-17"}]}
+        self.target = self.root / "data/played-questions-catalog.json"
+        self.pages = self.root / "data/played-question-sources/catalog"
+        self.ascending_duplicate = catalogue_pages(range(1, 101), 100)
+        sleeper = patch("fetch_played_questions.time.sleep")
+        sleeper.start()
+        self.addCleanup(sleeper.stop)
+
+    def refresh(self, second_attempt):
+        payloads = {"asc": self.ascending_duplicate, "desc": second_attempt}
+
+        def download(url):
+            direction, page = search_request(url)
+            return payloads[direction][page - 1]
+
+        return patch("fetch_played_questions.download_page", side_effect=download)
+
+    def test_paginated_search_retries_from_start_and_saves_winning_pages(self):
+        complete_descending = catalogue_pages(range(101, 1, -1), 1)
+        with self.refresh(complete_descending) as download:
+            result = discovery_catalog(self.root, self.history, refresh=True)
+        requested = [search_request(call.args[0]) for call in download.call_args_list]
+        self.assertEqual(requested, [(direction, page) for direction in ("asc", "desc") for page in (1, 2, 3)])
+        self.assertEqual({row["id"] for row in result["packages"]}, set(range(1, 102)))
+        self.assertEqual(result["meta"]["sourceUrl"], download.call_args_list[3].args[0])
+        self.assertEqual([page["url"] for page in result["meta"]["pages"]],
+                         [call.args[0] for call in download.call_args_list[3:]])
+        self.assertEqual([path.read_bytes() for path in sorted(self.pages.glob("page-*.html"))], complete_descending)
+        self.assertEqual(json.loads(self.target.read_bytes()), result)
+
+    def test_repeated_inconsistency_does_not_replace_saved_catalogue(self):
+        self.pages.mkdir(parents=True)
+        saved_page = self.pages / "page-1.html"
+        saved_page.write_bytes(search_page([search_package(1)]))
+        self.target.write_bytes(b'{"meta":{"complete":true},"packages":[]}')
+        previous = self.target.read_bytes(), saved_page.read_bytes()
+        with self.refresh(catalogue_pages(range(101, 1, -1), 2)) as download:
+            with self.assertRaises(InconsistentSearchPagination):
+                discovery_catalog(self.root, self.history, refresh=True)
+        self.assertEqual((self.target.read_bytes(), saved_page.read_bytes()), previous)
+        self.assertEqual(list(self.pages.glob("page-*.html")), [saved_page])
+        self.assertEqual([search_request(call.args[0])[0] for call in download.call_args_list], ["asc"] * 3 + ["desc"] * 3)
+
+    def test_rate_limit_is_not_a_pagination_retry(self):
+        error = HTTPError("https://gotquestions.online/search", 429, "Too Many Requests", {}, None)
+        self.addCleanup(error.close)
+        with patch("fetch_played_questions.download_page", side_effect=error) as download:
+            with self.assertRaisesRegex((HTTPError, ValueError), "HTTPError|429"):
+                discovery_catalog(self.root, self.history, refresh=True)
+        download.assert_called_once()
+        self.assertEqual(search_request(download.call_args.args[0]), ("asc", 1))
+        self.assertFalse(self.target.exists())
 
 
 class PlayedQuestionsTests(unittest.TestCase):

@@ -29,16 +29,22 @@ PUSH = re.compile(r"self\.__next_f\.push\(")
 ITEMS = re.compile(r'\{"items":')
 
 
-def search_url(start, end, page=1):
+class InconsistentSearchPagination(ValueError):
+    """The fetched pages do not form one complete public search result."""
+
+
+def search_url(start, end, page=1, *, sort_direction="desc"):
     date.fromisoformat(start)
     date.fromisoformat(end)
     if start > end:
         raise ValueError("The period start must be on/before its end")
     if type(page) is not int or page < 1:
         raise ValueError("page must be a positive integer")
+    if sort_direction not in ("asc", "desc"):
+        raise ValueError("Sort direction must be asc or desc")
     return ORIGIN + "/search?" + urlencode({
         "type": "packages", "startPlayed": start, "endPlayed": end,
-        "sSort": "pDate", "sortDirection": "desc", "limit": PAGE_SIZE,
+        "sSort": "pDate", "sortDirection": sort_direction, "limit": PAGE_SIZE,
         "page": page,
     })
 
@@ -92,9 +98,9 @@ def normalized_package(raw):
     return result
 
 
-def build_catalog(page_payloads, start, end, fetched_at=None):
+def build_catalog(page_payloads, start, end, fetched_at=None, *, sort_direction="desc"):
     """Require every result and a terminal empty page before claiming complete."""
-    search_url(start, end)
+    source_url = search_url(start, end, sort_direction=sort_direction)
     if not page_payloads:
         raise ValueError("No cached search pages")
     first = search_result(page_payloads[0])
@@ -116,23 +122,23 @@ def build_catalog(page_payloads, start, end, fetched_at=None):
         if terminal:
             # GotQuestions returns totalResults=0 for out-of-range pages.
             if rows:
-                raise ValueError("Expected an empty terminal search page")
+                raise InconsistentSearchPagination("Expected an empty terminal search page")
         else:
             if meta["totalResults"] != total or meta["totalPages"] != total_pages:
-                raise ValueError("Search catalogue changed during pagination")
+                raise InconsistentSearchPagination("Search catalogue changed during pagination")
             expected_rows = min(PAGE_SIZE, total - (index - 1) * PAGE_SIZE)
             if len(rows) != expected_rows:
-                raise ValueError("Incomplete search result page")
+                raise InconsistentSearchPagination("Incomplete search result page")
         for raw in rows:
             package = normalized_package(raw)
             if package["id"] in identifiers:
-                raise ValueError("Duplicate package across search pages")
+                raise InconsistentSearchPagination("Duplicate package across search pages")
             identifiers.add(package["id"])
             packages.append(package)
         if isinstance(payload, str):
             payload = payload.encode("utf-8")
         pages.append({"page": index, "count": len(rows), "metadata": meta,
-                      "url": search_url(start, end, index),
+                      "url": search_url(start, end, index, sort_direction=sort_direction),
                       "sha256": hashlib.sha256(payload).hexdigest(),
                       "sourceFile": f"data/training-year-sources/catalog/page-{index}.html"})
     if len(packages) != total:
@@ -142,7 +148,7 @@ def build_catalog(page_payloads, start, end, fetched_at=None):
         "schemaVersion": 1,
         "meta": {
             "from": start, "toInclusive": end, "complete": True,
-            "fetchedAt": fetched_at, "sourceUrl": search_url(start, end),
+            "fetchedAt": fetched_at, "sourceUrl": source_url,
             "dateBasis": "GotQuestions public package search startPlayed/endPlayed; dates of play, not publication",
             "periodDefinitionRu": "Открытый фильтр GotQuestions «Сыграно от/до»; исходные даты пакетов сохранены",
             "dateFilterSemantics": "Long playing windows may begin before from. Source dates are preserved; no inference from packet title.",

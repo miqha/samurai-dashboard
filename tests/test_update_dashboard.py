@@ -2,6 +2,8 @@
 """Offline checks for the isolated, fixed-script full-data update pipeline."""
 
 from datetime import datetime, timezone
+from contextlib import redirect_stderr
+import io
 import json
 import hashlib
 from pathlib import Path
@@ -244,6 +246,86 @@ class UpdateRunnerTests(unittest.TestCase):
         self.assertNotIn("unexpectedField", source["errors"][0])
         self.assertEqual(self.contents(), self.original)
         self.assert_clean_staging()
+
+    def test_actions_failure_details_identify_this_step_without_upstream_data(self):
+        def failed_played(args, **kwargs):
+            completed = self.runner(args, **kwargs)
+            if Path(args[1]).name == "fetch_played_questions.py":
+                return subprocess.CompletedProcess(args, 1, "private source payload",
+                    'Traceback (most recent call last):\n'
+                    '  File "/private/local/path.py", line 10\n'
+                    'urllib.error.HTTPError: HTTP Error 403: Forbidden\n' + 'private traceback frame\n' * 200 +
+                    'RuntimeError: GotQuestions played pack #12345: HTTPError\n'
+                    'https://example.com/private?Signature=keep-private\n'
+                    'Authorization: private-header-value\n'
+                    'secret=do-not-log\n')
+            return completed
+
+        with self.assertRaises(updater.UpdateError) as caught:
+            self.run_update(subprocess_runner=failed_played)
+        output = io.StringIO()
+        with patch.dict(updater.os.environ, {"GITHUB_ACTIONS": "true"}), redirect_stderr(output):
+            updater._print_cli_failure(caught.exception)
+        lines = output.getvalue().splitlines()
+        self.assertEqual(lines[0], str(caught.exception))
+        self.assertNotIn("HTTP Error 403", json.loads((self.root / ".updates/last-error.json").read_text())["stderrTail"])
+        summary = json.loads(lines[1].removeprefix("Update failure diagnostic: "))
+        self.assertEqual(summary, {"step": 8, "script": "fetch_played_questions.py", "returncode": 1,
+                                  "timeout": False, "httpStatuses": [403],
+                                  "exceptionTypes": ["HTTPError", "RuntimeError", "StepFailure"],
+                                  "gotQuestionsContexts": [{"resource": "played_pack", "id": 12345,
+                                                            "exceptionType": "HTTPError"}]})
+        for value in ("private source payload", "/private/local", "https://", "Signature", "Authorization",
+                      "private-header-value", "do-not-log", "Forbidden"):
+            self.assertNotIn(value, output.getvalue())
+        local = io.StringIO()
+        with patch.dict(updater.os.environ, {"GITHUB_ACTIONS": "false"}), redirect_stderr(local):
+            updater._print_cli_failure(caught.exception)
+        self.assertEqual(local.getvalue(), str(caught.exception) + "\n")
+        self.assertEqual(self.contents(), self.original)
+        self.assert_clean_staging()
+
+    def test_actions_diagnostics_survive_write_failure_and_never_read_stale_record(self):
+        def timeout(args, **kwargs):
+            raise subprocess.TimeoutExpired(args, 10, output="current private output")
+
+        old = self.root / ".updates/last-error.json"
+        old.parent.mkdir(parents=True, exist_ok=True)
+        old.write_text('{"script":"old-private-script","stderrTail":"stale-private-details"}')
+        with patch.object(updater.os, "replace", side_effect=OSError("diagnostic disk failure")):
+            with self.assertRaises(updater.UpdateError) as caught:
+                self.run_update(subprocess_runner=timeout)
+        output = io.StringIO()
+        with patch.dict(updater.os.environ, {"GITHUB_ACTIONS": "true"}), redirect_stderr(output):
+            updater._print_cli_failure(caught.exception)
+        summary = json.loads(output.getvalue().splitlines()[1].removeprefix("Update failure diagnostic: "))
+        self.assertTrue(summary["timeout"])
+        self.assertEqual(summary["step"], 1)
+        self.assertEqual(summary["script"], "fetch_data.py")
+        self.assertEqual(summary["exceptionTypes"], ["TimeoutExpired"])
+        self.assertNotIn("current private", output.getvalue())
+        self.assertNotIn("stale-private", output.getvalue())
+        self.assertIn("stale-private", old.read_text())
+        without_current = io.StringIO()
+        with patch.dict(updater.os.environ, {"GITHUB_ACTIONS": "true"}), redirect_stderr(without_current):
+            updater._print_cli_failure(updater.UpdateError("generic failure"))
+        self.assertEqual(without_current.getvalue(), "generic failure\n")
+
+    def test_actions_context_accepts_only_fixed_page_or_pack_identifiers(self):
+        summary = updater._safe_failure_summary({"stderrTail":
+            'InconsistentSearchPagination: private source detail\n'
+            'ValueError: GotQuestions played catalogue page 12: InconsistentSearchPagination\n'
+            'RuntimeError: GotQuestions played pack #999: PrivateException\n'
+            'RuntimeError: GotQuestions played pack #444: HTTPError extra private text\n'
+            'RuntimeError: GotQuestions played pack #555: HTTPError\n',
+            "script": "private-script.py", "exceptionType": "PrivateException", "timeout": False})
+        self.assertNotIn("script", summary)
+        self.assertIn("InconsistentSearchPagination", summary["exceptionTypes"])
+        self.assertEqual(summary["gotQuestionsContexts"], [
+            {"resource": "played_catalogue_page", "id": 12, "exceptionType": "InconsistentSearchPagination"},
+            {"resource": "played_pack", "id": 555, "exceptionType": "HTTPError"}])
+        self.assertNotIn("PrivateException", json.dumps(summary))
+        self.assertNotIn("private", json.dumps(summary))
 
     def test_partial_or_inconsistent_outputs_never_replace_good_snapshot(self):
         mutations = (

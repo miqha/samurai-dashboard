@@ -214,6 +214,66 @@ def _diagnostic_text(value, stage, limit=2400):
     return value[-limit:]
 
 
+def _safe_failure_summary(record, *, stderr=None):
+    """Select fixed identifiers from this failure, never upstream message text.
+
+    GitHub logs are public in this project. The full, locally saved diagnostic
+    therefore must not be printed even after its best-effort credential masking.
+    """
+    exceptions = {"StepFailure", "UpdateError", "HTTPError", "URLError", "TimeoutError", "TimeoutExpired",
+                  "ValueError", "TypeError", "KeyError", "JSONDecodeError", "RuntimeError", "OSError",
+                  "ConnectionError", "ConnectionResetError", "ConnectionRefusedError", "BrokenPipeError",
+                  "IncompleteRead", "UnicodeDecodeError", "SSLError", "RemoteDisconnected", "gaierror",
+                  "InconsistentSearchPagination"}
+    summary = {"timeout": record.get("timeout") is True}
+    if type(record.get("step")) is int and 0 <= record["step"] <= len(STEPS):
+        summary["step"] = record["step"]
+    if record.get("script") in {name for name, _label in STEPS}:
+        summary["script"] = record["script"]
+    if type(record.get("returncode")) is int and -255 <= record["returncode"] <= 255:
+        summary["returncode"] = record["returncode"]
+    # Inspect the complete captured error chain before saving its short local
+    # tail: a long wrapper traceback must not hide the original HTTP status.
+    if stderr is None:
+        stderr = record.get("stderrTail")
+    if isinstance(stderr, bytes):
+        stderr = stderr.decode("utf-8", errors="replace")
+    stderr = stderr if isinstance(stderr, str) else ""
+    found = re.findall(r"^(?:[A-Za-z_][A-Za-z0-9_]*\.)*([A-Za-z_][A-Za-z0-9_]*):", stderr, re.M)
+    found.append(record.get("exceptionType"))
+    kinds = list(dict.fromkeys(value for value in found if value in exceptions))[-6:]
+    if kinds:
+        summary["exceptionTypes"] = kinds
+    if "TimeoutExpired" in kinds or "TimeoutError" in kinds:
+        summary["timeout"] = True
+    statuses = {int(value) for value in re.findall(r"\bHTTP Error ([1-5]\d{2})\b", stderr)}
+    for metadata in record.get("metadataErrors", []):
+        if isinstance(metadata, dict):
+            for item in metadata.get("errors", []):
+                if isinstance(item, dict) and type(item.get("httpStatus")) is int and 100 <= item["httpStatus"] <= 599:
+                    statuses.add(item["httpStatus"])
+    if statuses:
+        summary["httpStatuses"] = sorted(statuses)[:3]
+    contexts = []
+    pattern = (r"^(?:(?:ValueError|RuntimeError): )?GotQuestions played "
+               r"(?:catalogue page ([1-9]\d{0,3})|pack #([1-9]\d{0,9})): ([A-Za-z][A-Za-z0-9_]{0,40})\s*$")
+    for page, package, kind in re.findall(pattern, stderr, re.M):
+        if kind in exceptions:
+            contexts.append({"resource": "played_catalogue_page" if page else "played_pack",
+                             "id": int(page or package), "exceptionType": kind})
+    if contexts:
+        summary["gotQuestionsContexts"] = contexts[-2:]
+    return summary
+
+
+def _print_cli_failure(error):
+    """Keep the local/API message unchanged; Actions gets an allowlisted summary."""
+    print(str(error), file=sys.stderr)
+    summary = getattr(error, "_actions_diagnostic", None)
+    if os.environ.get("GITHUB_ACTIONS") == "true" and isinstance(summary, dict):
+        print("Update failure diagnostic: " + json.dumps(summary, ensure_ascii=False, sort_keys=True), file=sys.stderr)
+
+
 def _save_diagnostic(root, stage, *, step, script, cutoff, error, completed=None, cause=None):
     """Keep a local debugging record after deleting the failed staging tree.
 
@@ -221,6 +281,7 @@ def _save_diagnostic(root, stage, *, step, script, cutoff, error, completed=None
     from our fixed public-statistics scripts and must not be exposed over HTTP.
     Writing diagnostics must never replace the original refresh failure.
     """
+    summary = None
     try:
         stdout = getattr(completed, "stdout", None)
         stderr = getattr(completed, "stderr", None)
@@ -263,6 +324,9 @@ def _save_diagnostic(root, stage, *, step, script, cutoff, error, completed=None
                   "message": _diagnostic_text(error, stage, limit=500),
                   "stdoutTail": _diagnostic_text(stdout, stage),
                   "stderrTail": _diagnostic_text(stderr, stage), "metadataErrors": metadata}
+        # Return only a safe projection in memory. Never reread last-error.json:
+        # a failure to write it must not make an older run look like this run.
+        summary = _safe_failure_summary(record, stderr=stderr)
         target = root / ".updates/last-error.json"
         target.parent.mkdir(parents=True, exist_ok=True)
         temporary = target.with_suffix(".json.tmp")
@@ -272,6 +336,7 @@ def _save_diagnostic(root, stage, *, step, script, cutoff, error, completed=None
         # A full disk can prevent both publication and diagnostics. Preserve the
         # useful original exception and the existing snapshot in that case.
         pass
+    return summary
 
 
 def validate_snapshot(stage, previous, cutoff):
@@ -638,13 +703,14 @@ def run_update(root=ROOT, report=None, subprocess_runner=None, now=None, *, para
         if isinstance(error, StepFailure):
             current_step, current_script = error.number, error.filename
             last_completed, last_cause = error.completed, error.cause
-        _save_diagnostic(root, stage, step=current_step, script=current_script, cutoff=cutoff,
-                         error=error, completed=last_completed, cause=last_cause)
+        error._actions_diagnostic = _save_diagnostic(root, stage, step=current_step, script=current_script, cutoff=cutoff,
+                                                     error=error, completed=last_completed, cause=last_cause)
         raise
     except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-        _save_diagnostic(root, stage, step=current_step, script=current_script, cutoff=cutoff,
-                         error=error, completed=last_completed, cause=error)
-        raise UpdateError("Не удалось подготовить полное обновление. Прежний снимок сохранён.") from error
+        failure = UpdateError("Не удалось подготовить полное обновление. Прежний снимок сохранён.")
+        failure._actions_diagnostic = _save_diagnostic(root, stage, step=current_step, script=current_script, cutoff=cutoff,
+                                                       error=error, completed=last_completed, cause=error)
+        raise failure from error
     finally:
         # A source cooldown survives failure even though unverified data never
         # publishes. The next button click must honor the same Retry-After.
@@ -668,5 +734,5 @@ if __name__ == "__main__":
                             report=lambda event: print(json.dumps(event, ensure_ascii=False), flush=True))
         print(json.dumps(result, ensure_ascii=False))
     except UpdateError as error:
-        print(str(error), file=sys.stderr)
+        _print_cli_failure(error)
         raise SystemExit(1)
