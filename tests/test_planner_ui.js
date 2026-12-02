@@ -46,9 +46,21 @@ class Element {
   closest(selector) { return selector === '[data-play-mode]' && this.dataset.playMode ? this : null; }
 }
 
-function harness({ protocol = 'file:', responses = [], extraCount = 0, site, savedCatalog, view = 'play' } = {}) {
+function harness({ protocol = 'file:', responses = [], extraCount = 0, site, savedCatalog, view = 'play', dateFixtures = false } = {}) {
   const { D, H, I, C } = fixtures();
   C.tournaments.push(...Array.from({ length: extraCount }, (_, i) => ({ ...C.tournaments[0], id: 200 + i, name: 'Дополнительный ' + i })));
+  if (dateFixtures) {
+    const stamp = hours => iso(hours * 3600000);
+    const base = { ...C.tournaments[0], dateStart: stamp(-1), dateEnd: stamp(24), dateRequestsAllowedTo: stamp(23) };
+    C.query = { 'dateEnd[after]': '2026-11-09', 'dateStart[before]': '2026-11-12' };
+    C.tournaments.push(
+      { ...base, id: 410, name: 'Длинное окно с ранней регистрацией', type: { id: 8, name: 'Асинхрон' }, dateRequestsAllowedTo: stamp(1) },
+      { ...base, id: 411, name: 'Ночное открытие в Москве', dateStart: stamp(9.5), dateEnd: stamp(10.5), dateRequestsAllowedTo: stamp(10) },
+      { ...base, id: 412, name: 'Закрытие ровно в полночь', dateEnd: stamp(9), dateRequestsAllowedTo: stamp(8) },
+      { ...base, id: 413, name: 'Открытие после выбранного дня', dateStart: stamp(33), dateEnd: stamp(35), dateRequestsAllowedTo: stamp(34) },
+      { ...base, id: 414, name: 'Регистрация уже закрыта', dateRequestsAllowedTo: iso(-1) }
+    );
+  }
   const elements = new Map(), buttons = ['recommended', 'open', 'upcoming', 'planned'].map(mode => { const button = new Element(mode); button.dataset.playMode = mode; return button; });
   const $ = id => { const key = id.replace(/^#/, ''); if (!elements.has(key)) elements.set(key, new Element(key)); return elements.get(key); };
   const anchorsCreated = [], exportsCreated = [];
@@ -156,6 +168,45 @@ function noNaN(harness) {
   assert.deepEqual(await csvIds(csvView.exportsCreated[1]), [101]);
   csvView.mode('open'); csvView.field('plannerSearch', 'Дополнительный 19', 'input'); csvView.planner.exportCsv();
   assert.deepEqual(await csvIds(csvView.exportsCreated[2]), [219]);
+
+  // Date selection takes priority over list mode. Moscow midnight lies on the
+  // previous UTC date and a window must actually overlap the chosen day.
+  const dateView = harness({ dateFixtures: true });
+  dateView.mode('planned');
+  dateView.field('plannerDate', '2026-11-10');
+  assert.match(dateView.$('plannerCards').innerHTML, /Длинное окно с ранней регистрацией/);
+  assert.match(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
+  assert.match(dateView.$('plannerCards').innerHTML, /00:30–01:30/);
+  assert.match(dateView.$('plannerCards').innerHTML, /Подайте заявку заранее/);
+  assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Закрытие ровно в полночь|Открытие после выбранного дня|Регистрация уже закрыта|Свежая заявка/);
+  assert.equal(dateView.$('plannerDateClear').hidden, false);
+  dateView.planner.exportCsv();
+  assert.deepEqual(await csvIds(dateView.exportsCreated[0]), [410, 411]);
+  assert.equal(dateView.anchorsCreated[0].download, 'samurai-play-date-2026-11-10.csv');
+
+  dateView.field('plannerFormat', '8');
+  assert.match(dateView.$('plannerCards').innerHTML, /Длинное окно с ранней регистрацией/);
+  assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
+  dateView.planner.exportCsv();
+  assert.deepEqual(await csvIds(dateView.exportsCreated[1]), [410]);
+  dateView.field('plannerFormat', 'all');
+  dateView.$('plannerDateClear').emit('click');
+  assert.equal(dateView.$('plannerDate').value, '');
+  assert.equal(dateView.$('plannerDateClear').hidden, true);
+  assert.match(dateView.$('plannerCards').innerHTML, /Свежая заявка/);
+
+  dateView.field('plannerDate', '2026-11-10');
+  dateView.mode('upcoming');
+  assert.equal(dateView.$('plannerDate').value, '');
+  assert.match(dateView.$('plannerCards').innerHTML, /Открытие после выбранного дня/);
+
+  dateView.mode('planned');
+  dateView.field('plannerDate', '2026-11-08');
+  assert.equal(dateView.$('plannerDate').value, '');
+  assert.match(dateView.$('plannerCards').innerHTML, /Свежая заявка/);
+  dateView.field('plannerDate', '2026-11-13');
+  assert.equal(dateView.$('plannerDate').value, '2026-11-13');
+  assert.match(dateView.$('plannerDateNote').textContent, /за пределами горизонта каталога.*Список может быть неполным/);
 
   // A successful connected refresh must use the live server's metadata, not
   // infer freshness merely because a fetch returned HTTP 200.
@@ -279,5 +330,5 @@ function noNaN(harness) {
   assert.equal(pagesTimeout.$('plannerRefresh').disabled, false);
   assert.match(pagesTimeout.$('plannerConnection').textContent, /45 секунд/);
 
-  console.log('Planner UI integration tests passed: offline clock boundaries, live refresh, partial/failing/pending source states, ownership/overlaps, filters, finite chart data, complete filtered CSV downloads.');
+  console.log('Planner UI integration tests passed: offline clock boundaries, date selection and reset, live refresh, partial/failing/pending source states, ownership/overlaps, filters, finite chart data, complete filtered CSV downloads.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

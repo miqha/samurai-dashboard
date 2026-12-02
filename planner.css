@@ -31,10 +31,18 @@
 .planner-toolbar select{padding-right:25px;cursor:pointer}
 .planner-toolbar input[type="checkbox"]{width:14px;min-height:14px;margin:0;accent-color:#52774c}
 .planner-toolbar .checkbox-label{flex-direction:row;align-items:center;justify-content:flex-start;align-self:center;gap:7px;flex:0 1 auto;min-height:35px;padding-top:18px;font-size:10px}
-.planner-modes{display:flex;gap:4px;align-items:center;flex-wrap:wrap;margin:0 0 20px;background:#e9ecdf;padding:4px;border:1px solid #e0e4d5;border-radius:7px;width:fit-content;max-width:100%}
+.planner-schedule{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin:0 0 16px}
+.planner-modes{display:flex;gap:4px;align-items:center;flex-wrap:wrap;background:#e9ecdf;padding:4px;border:1px solid #e0e4d5;border-radius:7px;width:fit-content;max-width:100%}
 .planner-modes button{border-radius:4px;padding:8px 13px;font-size:11px;line-height:1.35;color:#7b876c;white-space:nowrap}
 .planner-modes button:hover{background:#f7f8ef;color:#4f6342}
 .planner-modes button.active{background:#354b31;color:#fffdf0;box-shadow:0 2px 4px #26331f15}
+.planner-date-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
+.planner-date-controls label{font-size:.875rem;line-height:1.35;color:#53634a}
+.planner-date-controls input{min-height:40px;width:10rem;max-width:100%;padding:6px 9px;border:1px solid #dce2d0;border-radius:5px;background:#fffef8;color:#425039;font-size:.875rem}
+.planner-date-controls button{min-height:40px;padding:6px 9px;border-radius:5px;color:#405b37;font-size:.875rem;text-decoration:underline;text-underline-offset:2px}
+.planner-date-controls button:hover{background:#e9ecdf}
+.planner-date-note{margin:-6px 0 12px;color:#53634a;font-size:.875rem;line-height:1.5}
+.planner-date-note:empty{margin:0}
 .planner-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px;align-items:start;margin:0 0 21px}
 .tournament-card{border:1px solid #e0e4d5;border-radius:9px;background:var(--white);padding:22px;min-width:0;display:flex;flex-direction:column;box-shadow:0 2px 0 #38472b03;transition:border-color .15s ease,box-shadow .15s ease}
 .tournament-card:hover{border-color:#bdcbb0;box-shadow:0 5px 18px #38472b08}
@@ -107,3 +115,4 @@
 
 @media(max-width:850px){.planner-grid{grid-template-columns:minmax(0,1fr)}.planner-summary{grid-template-columns:repeat(2,minmax(0,1fr))}.planner-banner{flex-direction:column;align-items:stretch}.planner-clock{border-left:0;border-top:1px solid #65705d;padding:12px 0 0;text-align:left;min-width:0}.card-dates{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.card-dates{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:640px){.planner-schedule>.planner-modes{margin-bottom:0}.planner-date-controls input,.planner-date-controls button{min-height:44px}}

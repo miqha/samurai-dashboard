@@ -7,6 +7,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function () {
   'use strict';
   const DAY = 86400000;
+  const MOSCOW_OFFSET = 3 * 60 * 60 * 1000;
   const REMOTE_TYPES = new Set([3, 6, 8]);
   const number = value => typeof value === 'number' && Number.isFinite(value);
   const validDL = value => number(value) && value >= 0 && value <= 10;
@@ -40,6 +41,18 @@
   };
   const metadata = (tournament, index) => ({ ...(index.get(String(tournament.id)) || {}), ...tournament });
   const published = tournament => tournament.included === true || (tournament.resultsAvailable === true && number(tournament.score));
+
+  function moscowDate(now = Date.now()) {
+    return new Date(now + MOSCOW_OFFSET).toISOString().slice(0, 10);
+  }
+
+  function moscowDay(date, now) {
+    if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) || date < moscowDate(now)) return null;
+    const midnight = timestamp(date);
+    if (!number(midnight) || new Date(midnight).toISOString().slice(0, 10) !== date) return null;
+    const start = midnight - MOSCOW_OFFSET;
+    return { date, start, end: start + DAY };
+  }
 
   function answers(tournament) {
     const canceled = new Set((tournament.canceledQuestions || []).filter(value => value !== null && value !== undefined).map(value => Number(typeof value === 'object' ? value.questionNumber || value.number : value)));
@@ -219,6 +232,7 @@
     const targetMax = number(options.targetMax) ? clamp(options.targetMax) : 0.65;
     if (!Number.isFinite(now)) throw new TypeError('rank: invalid current time');
     if (targetMin >= targetMax) throw new RangeError('rank: targetMin must be below targetMax');
+    const playDay = moscowDay(options.playDate, now);
     const model = options.model || buildModel(history, difficulty), index = indexDifficulty(difficulty);
     const historical = new Map(asArray(history).map(row => [String(row.id), row]));
     // Fresh team registrations may be newer than the performance snapshot. An
@@ -258,13 +272,18 @@
     const active = all.filter(row => notOwned(row) && row.remotePlayable && row.availability.status === 'active').sort(sort);
     const suggested = active.filter(row => row.eligible && row.fit === 'balanced');
     const upcoming = all.filter(row => notOwned(row) && row.remotePlayable && row.availability.status === 'upcoming').sort(sort);
+    const onDate = playDay ? [...active, ...upcoming].filter(row => {
+      const { opensAt, closesAt, archived, registrationClosed } = row.availability;
+      return !archived && !registrationClosed && timestamp(opensAt) < playDay.end
+        && timestamp(closesAt) > Math.max(playDay.start, now);
+    }).sort(sort) : [];
     const offline = all.filter(row => notOwned(row) && !row.remotePlayable && typeId(row) === 2 && ['active', 'upcoming'].includes(row.availability.status)).sort(sort);
     const planned = all.filter(row => row.planned && ['active', 'upcoming'].includes(row.availability.status)).sort(sort);
     const duplicates = all.filter(row => !row.played && !row.planned && row.confirmedDuplicate);
     const intersections = all.filter(row => !row.played && !row.planned && row.knownIntersection);
     const excluded = all.filter(row => row.played || row.confirmedDuplicate || row.knownIntersection || row.foreignLanguage || ['expired', 'cancelled', 'unknown'].includes(row.availability.status));
     return { model, now: new Date(now).toISOString(), targetMin, targetMax,
-      items: [...active, ...upcoming], all, active, suggested, upcoming, offline, planned, duplicates, intersections,
+      items: [...active, ...upcoming], all, active, suggested, upcoming, playDay, onDate, offline, planned, duplicates, intersections,
       availableWindow: active, unrated: active.filter(row => row.fit === 'unrated'), excluded,
       summary: { total: all.length, active: active.length, suggested: suggested.length, upcoming: upcoming.length,
         offline: offline.length, planned: planned.length, registrationClosed: active.filter(row => row.availability.registrationClosed).length,
@@ -301,5 +320,5 @@
       note: 'Группировка по фактическому trueDL турнира. Это не оценка отдельных вопросов: Rating не отдаёт их индивидуальную сложность GotQuestions.' };
   }
 
-  return { buildModel, rank, availability, classify, analysisByDifficulty, answers, totalQuestions, gotQuestionsUrls, packageBaseName, packageDuplicates, probability };
+  return { buildModel, rank, availability, moscowDate, classify, analysisByDifficulty, answers, totalQuestions, gotQuestionsUrls, packageBaseName, packageDuplicates, probability };
 });

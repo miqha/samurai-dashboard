@@ -139,6 +139,54 @@ assert.equal(freshRegistration.active.length, 0);
 assert.equal(freshRegistration.planned.length, 1);
 assert.equal(freshRegistration.planned[0].played, false);
 assert.equal(freshRegistration.summary.teamRegistrationsCheckedAt, now);
+
+// Whole Moscow calendar day, including starts later that day, with half-open
+// window boundaries. An upcoming registration deadline can precede play day.
+const playDate = '2026-11-09';
+const dayTournament = { ...active, type: 8, dateStart: '2026-11-08T22:00:00Z', dateEnd: '2026-11-09T15:00:00Z' };
+const dateCatalog = { teamTournamentIds: [232], tournaments: [
+  { ...dayTournament, id: 220, name: 'Сложность неизвестна', trueDL: null },
+  { ...dayTournament, id: 221, name: 'Заявка накануне', dateRequestsAllowedTo: '2026-11-08T18:00:00Z' },
+  { ...dayTournament, id: 222, name: 'Закрытие в полночь', dateStart: now, dateEnd: '2026-11-08T21:00:00Z' },
+  { ...dayTournament, id: 223, name: 'Открытие на следующий день', dateStart: '2026-11-09T21:00:00Z', dateEnd: '2026-11-10T12:00:00Z' },
+  { ...dayTournament, id: 224, name: 'Заявки только до текущего момента', dateRequestsAllowedTo: now },
+  { ...dayTournament, id: 225, name: 'Архивный', archive: true },
+  { ...dayTournament, id: 226, name: 'Отменённый', cancelled: true },
+  { ...dayTournament, id: 227, name: 'Только очно', type: 2 },
+  { ...dayTournament, id: 228, name: 'Только английский', languages: ['en'] },
+  { ...dayTournament, id: 229, name: 'Другой турнир с тем же пакетом', gotQuestionsTags: [12345] },
+  { ...dayTournament, id: 230, name: 'Пересечение по базе Rating' },
+  { ...dayTournament, id: 231, name: 'Крафтик №7 (асинхрон)' },
+  { ...dayTournament, id: 232, name: 'Зарегистрированный в каталоге' },
+  { ...dayTournament, id: 110, name: 'Уже сыгран' },
+  { ...dayTournament, id: 13452, name: 'Зарегистрированный в истории' },
+] };
+const dateHistory = [...own, duplicateHistory.at(-1)];
+const dateOptions = { now, intersections: { tournaments: [{ id: 13452, relatedIds: [230] }] } };
+const dateResult = R.rank(dateCatalog, dateHistory, null, { ...dateOptions, playDate });
+assert.deepEqual(dateResult.playDay, { date: playDate, start: Date.parse('2026-11-08T21:00:00Z'), end: Date.parse('2026-11-09T21:00:00Z') });
+assert.deepEqual(dateResult.onDate.map(row => row.id), [221, 231, 220]);
+assert.equal(dateResult.onDate[0].availability.registrationClosed, false);
+assert.equal(dateResult.onDate[1].possibleDuplicate, true);
+const noDate = R.rank(dateCatalog, dateHistory, null, dateOptions);
+for (const mode of ['active', 'suggested', 'upcoming', 'planned']) {
+  assert.deepEqual(dateResult[mode], noDate[mode], `Selected date must not change ${mode}`);
+}
+for (const invalidDate of [undefined, '2026-11-06', '2026-11-31', '2026-11-09T00:00:00Z']) {
+  const result = R.rank(dateCatalog, dateHistory, null, { ...dateOptions, playDate: invalidDate });
+  assert.equal(result.playDay, null);
+  assert.deepEqual(result.onDate, []);
+}
+
+// It is already the 9th in Moscow while still the 8th in UTC. An expired
+// window on the current Moscow day is out, and a later opening is in.
+const today = R.rank({ tournaments: [
+  { ...dayTournament, id: 233, name: 'Закончилось полчаса назад', dateEnd: '2026-11-08T22:00:01Z' },
+  { ...dayTournament, id: 234, name: 'Откроется после полуночи', dateStart: '2026-11-09T09:00:00Z' },
+  { ...dayTournament, id: 235, name: 'Закрывается ровно сейчас', dateEnd: '2026-11-08T22:30:00Z' },
+] }, history, null, { now: '2026-11-08T22:30:00Z', playDate });
+assert.deepEqual(today.onDate.map(row => row.id), [234]);
+
 const withDifficulty = history.map(row => { const copy = { ...row }; delete copy.trueDL; return copy; });
 const index = { tournaments: history.map(row => ({ id: row.id, trueDL: row.trueDL, gotQuestionsTags: [row.id + 100] })) };
 assert.equal(R.buildModel(withDifficulty, index).models.trueDL.games, 18);

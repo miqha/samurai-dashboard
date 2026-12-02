@@ -66,7 +66,15 @@
           <div class="planner-status"><div id="plannerFreshness" aria-live="polite">Проверяю каталог…</div><div class="planner-actions"><button class="text-button" id="plannerRefresh">↻ Обновить каталог</button><a class="text-button" href="https://rating.chgk.info/tournaments" target="_blank" rel="noopener">Каталог источника ↗</a></div></div>
           <div class="notice" id="plannerConnection" hidden></div>
           <div class="mini-kpis planner-summary" id="plannerKpis"></div>
-          <div class="planner-modes" id="plannerModes" aria-label="Список турниров"><button data-play-mode="recommended" class="active">Сейчас по уровню</button><button data-play-mode="open">Все открытые окна</button><button data-play-mode="upcoming">Скоро начнутся</button><button data-play-mode="planned">В заявках команды</button></div>
+          <div class="planner-schedule">
+            <div class="planner-modes" id="plannerModes" aria-label="Список турниров"><button data-play-mode="recommended" class="active">Сейчас по уровню</button><button data-play-mode="open">Все открытые окна</button><button data-play-mode="upcoming">Скоро начнутся</button><button data-play-mode="planned">В заявках команды</button></div>
+            <div class="planner-date-controls">
+              <label for="plannerDate">Дата игры (МСК)</label>
+              <input id="plannerDate" type="date" aria-describedby="plannerDateNote">
+              <button id="plannerDateClear" type="button" hidden>Сбросить дату</button>
+            </div>
+          </div>
+          <p class="planner-date-note" id="plannerDateNote" aria-live="polite"></p>
           <div class="planner-toolbar"><label>Цель<select id="plannerTarget"><option value="balanced">В свой уровень · 30–65%</option><option value="comfort">Комфорт · 45–75%</option><option value="challenge">Тренировка · 20–50%</option></select></label><label>Формат<select id="plannerFormat"><option value="all">Синхрон и асинхрон</option><option value="8">Асинхрон</option><option value="3">Синхрон</option><option value="6">Строго синхронный</option></select></label><label>Объём<select id="plannerLength"><option value="all">Любое число вопросов</option><option value="36">До 36 вопросов</option><option value="60">До 60 вопросов</option></select></label><label>Порядок<select id="plannerSort"><option value="fit">По соответствию уровню</option><option value="end">Раньше заканчиваются</option><option value="start">Раньше начинаются</option></select></label><label class="planner-search">Название<input id="plannerSearch" type="search" placeholder="Найти пакет…"></label></div>
           <p class="chart-note" id="plannerResultCount"></p>
           <div class="planner-grid" id="plannerCards"></div><div class="planner-load-more"><button class="button" id="plannerMore" hidden>Показать ещё</button></div>
