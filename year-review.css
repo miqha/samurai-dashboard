@@ -79,7 +79,7 @@
 .year-review-hero p:last-child { color: #f4e4cc; margin: 0; font-size: 15px; line-height: 1.55; }
 .year-role {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 30%);
   gap: 20px;
   align-items: center;
   margin-bottom: 18px;
@@ -91,7 +91,10 @@
 }
 .year-role[data-role="ronin"], .year-role[data-role="small-roster"] { background: radial-gradient(ellipse at 95% 40%, #a72934, transparent 63%), #2b1639; }
 .year-role-data { color: #f6e8fe; font-size: 15px; line-height: 1.6; margin: 0; max-width: 65ch; }
-.year-role-number { color: #ffd888; font-size: clamp(36px, 7vw, 98px); line-height: .96; letter-spacing: -.08em; font-weight: 780; white-space: nowrap; }
+.year-role-vis { min-width: 0; --year-muted: #f6e8fe; }
+.year-role-vis .year-graphic--spark { height: 85px; }
+.year-role-link { color: #ffe4a0; text-align: left; text-decoration: underline; text-underline-offset: .22em; padding: 9px 0; font-size: 13px; }
+.year-role-link:hover { color: #fff7e7; }
 .year-figures, .year-highlights, .year-grid, .year-facts { display: grid; gap: 14px; margin-bottom: 18px; }
 .year-figures { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 .year-highlights, .year-facts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -112,12 +115,35 @@
 .year-story p, .year-fact p { font-size: 13px; line-height: 1.55; margin: 0; }
 .year-story-link { padding: 5px 0; margin-top: 6px; color: #3d2c75; text-decoration: underline; text-underline-offset: .2em; white-space: normal; }
 .year-story-link:hover { color: #912d44; }
+.year-story .year-story-link + .year-story-link { margin-left: 12px; }
+.year-story .year-graphic, .year-fact .year-graphic { margin-bottom: 12px; }
 .year-panel, .year-fact { border: 1px solid #e2dce4; background: var(--year-paper); }
 .year-panel h4, .year-fact h4 { font-size: 17px; margin: 0 0 6px; line-height: 1.25; letter-spacing: -.025em; }
 .year-panel > p, .year-detail-note { color: var(--year-muted); font-size: 12px; line-height: 1.6; margin: 0 0 8px; }
 .year-chart { width: 100%; height: 258px; }
 .year-chart-topics { height: 350px; }
 .year-chart-trend { height: 300px; }
+.year-chart-ring { height: 210px; }
+.year-chart-keylist { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; }
+.year-chart-key {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: .65rem minmax(0, 1fr) auto;
+  gap: 7px;
+  align-items: center;
+  padding: 8px;
+  text-align: left;
+  line-height: 1.25;
+  color: #3a3150;
+  background: #f2edf8;
+  border: 1px solid #e3dbea;
+  border-radius: 6px;
+  font-size: 12px;
+}
+.year-chart-key:hover { background: #e8defa; }
+.year-chart-key i { width: .65rem; height: .65rem; border-radius: 2px; }
+.year-chart-key b { font-size: 11px; white-space: nowrap; }
+.year-chart-key:focus-visible, .year-role-link:focus-visible, .year-story-link:focus-visible { outline: 2px solid #9a72ef; outline-offset: 3px; }
 .year-panel-wide { margin-bottom: 18px; }
 .year-blank { display: grid; align-content: center; min-height: 105px; font-size: 13px; color: var(--year-muted); }
 .year-panel table th, .year-panel table td { font-size: 12px; color: #494459; }
@@ -126,6 +152,12 @@
 .year-panel summary { cursor: pointer; color: #42337a; font-size: 13px; font-weight: 650; padding: 7px 0; }
 .year-panel .year-story-link { margin: 0; }
 .year-archive-head { display: flex; justify-content: space-between; gap: 12px; align-items: flex-end; flex-wrap: wrap; margin-bottom: 10px; }
+.year-archive-controls { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px 18px; }
+.year-archive-controls > button { padding-bottom: 10px; }
+.year-archive { scroll-margin-block: 12px; }
+.year-panel .year-lineup { margin: 0; }
+.year-lineup summary { padding: 0; font-size: 12px; }
+.year-lineup ul { margin: 5px 0 0; padding-left: 1.1em; line-height: 1.5; }
 .year-table-title { white-space: normal; min-width: 150px; }
 .year-positive { color: #28614d !important; }
 .year-negative { color: #9c3d36 !important; }

@@ -13,6 +13,12 @@
   const chronological = (a, b) => String(a.date || '').localeCompare(String(b.date || '')) || String(a.id).localeCompare(String(b.id));
   const months = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
   const positiveInteger = (value, fallback) => Number.isInteger(value) && value > 0 ? value : fallback;
+  const validCalendarDate = value => {
+    const match = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/.exec(String(value || ''));
+    if (!match) return false;
+    const [year, month, day] = match.slice(1).map(Number), date = new Date(Date.UTC(year, month - 1, day));
+    return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  };
   const format = (value, digits = 0) => number(value) ? value.toLocaleString('ru-RU', { maximumFractionDigits: digits }) : '—';
   const roster = t => {
     const seen = new Set(), result = [];
@@ -50,6 +56,7 @@
     const summary = A.summarize(games), sd = sampleSd(games.map(A.performance).filter(number));
     const half = summary.performanceGames >= 2 ? critical(summary.performanceGames - 1) * sd / Math.sqrt(summary.performanceGames) : null;
     return { games: summary.games, performanceGames: summary.performanceGames, missingPerformanceGames: summary.missingPerformanceGames,
+      tournamentIds: games.map(t => t.id),
       avgPerformance: summary.avgPerformance, mean: summary.avgPerformance, medianPerformance: summary.medianPerformance,
       knownAnswers: summary.knownAnswers, takes: summary.takes, takeRate: summary.takeRate,
       lower: half === null ? null : summary.avgPerformance - half, upper: half === null ? null : summary.avgPerformance + half,
@@ -70,7 +77,7 @@
     return [1, 2, 3, 4].map(quarter => ({ quarter, id: 'q' + quarter, label: ['I', 'II', 'III', 'IV'][quarter - 1] + ' квартал', ...groupSummary(games.filter(t => Math.ceil(Number(String(t.date).slice(5, 7)) / 3) === quarter)) }));
   }
   function rosterGroups(games) {
-    return grouped(games, rosterSize, size => ({ size, name: size === null ? 'Состав неизвестен' : String(size) + ' в заявке' })).sort((a, b) => a.size === null ? 1 : b.size === null ? -1 : a.size - b.size);
+    return grouped(games, rosterSize, size => ({ size, name: size === null ? 'Состав неизвестен' : String(size) + ' в заявке', basis: 'published-team-members' })).sort((a, b) => a.size === null ? 1 : b.size === null ? -1 : a.size - b.size);
   }
   function formatGroups(games) {
     return grouped(games, t => t.type === null || t.type === undefined ? 'unknown' : String(t.type), (id, rows) => ({ id, name: rows[0].typeName || 'Формат неизвестен' })).sort((a, b) => b.games - a.games || a.name.localeCompare(b.name, 'ru'));
@@ -111,9 +118,25 @@
   function questionSummary(questions) {
     const takes = questions.reduce((sum, q) => sum + q.result, 0), expected = questions.reduce((sum, q) => sum + q.fieldRate, 0);
     return { questions: questions.length, knownAnswers: questions.length, games: unique(questions.map(q => q.tournamentKey)).length, takes,
+      tournamentIds: unique(questions.map(q => q.tournamentId)),
       takeRate: fraction(takes, questions.length), fieldTakeRate: fraction(expected, questions.length), delta: fraction(takes - expected, questions.length),
       fieldExpected: questions.length ? expected : null, excess: questions.length ? takes - expected : null,
       opponentResponses: questions.reduce((sum, q) => sum + q.fieldCount, 0) };
+  }
+  function difficultyBands(questions) {
+    const reliable = questions.filter(q => q.comparable);
+    return [
+      { id: 'rare', label: '≤20%', lower: 0, upper: .2 },
+      { id: 'hard', label: '>20–40%', lower: .2, upper: .4 },
+      { id: 'middle', label: '>40–60%', lower: .4, upper: .6 },
+      { id: 'popular', label: '>60–80%', lower: .6, upper: .8 },
+      { id: 'very-popular', label: '>80–100%', lower: .8, upper: 1 }
+    ].map((band, index) => ({ ...band, ...questionSummary(reliable.filter(q => (index === 0 ? q.fieldRate >= 0 : q.fieldRate > band.lower) && q.fieldRate <= band.upper)) }));
+  }
+  function rarity(questions) {
+    const reliable = questions.filter(q => q.comparable), rare = reliable.filter(q => q.fieldRate <= .2), popular = reliable.filter(q => q.fieldRate >= .6);
+    return { rareTakes: questionSummary(rare.filter(q => q.result === 1)), popularMisses: questionSummary(popular.filter(q => q.result === 0)),
+      rareQuestions: questionSummary(rare), popularQuestions: questionSummary(popular) };
   }
   function coverage(questions, games) {
     const known = questions.filter(q => q.result === 0 || q.result === 1);
@@ -179,7 +202,7 @@
       const stats = questionSummary(reliable.filter(q => ids.has(String(q.tournamentId))));
       if (stats.games >= 3 && stats.questions >= 30) runs.push({ ...stats, window, ids: segment.map(t => t.id), firstDate: segment[0].date, lastDate: segment.at(-1).date });
     }
-    const roundCounts = new Map(games.map(t => [String(t.id), Array.isArray(t.questionQty) ? t.questionQty.length : 0]));
+    const roundCounts = new Map(games.map(t => [String(t.id), Array.isArray(t.questionQty) ? t.questionQty.filter(n => number(n) && n > 0).length : 0]));
     const eligibleGames = new Set(games.filter(t => {
       const id = String(t.id), last = roundCounts.get(id);
       return last >= 2 && reliable.some(q => String(q.tournamentId) === id && q.round === 1) && reliable.some(q => String(q.tournamentId) === id && q.round === last);
@@ -193,23 +216,23 @@
         delta: opening.delta === null || final.delta === null ? null : final.delta - opening.delta },
       quarterChange: { eligible: !!(previous && recent), previous, recent, delta: previous && recent ? recent.avgPerformance - previous.avgPerformance : null } };
   }
-  function playerFacts(player, questions) {
+  function playerFacts(player) {
     const active = player.months.filter(m => m.games), max = active.length ? Math.max(...active.map(m => m.games)) : 0;
     const peak = active.filter(m => m.games === max);
-    const rare = questions.filter(q => q.comparable && q.result === 1 && q.fieldRate <= .2).length;
-    const losses = questions.filter(q => q.comparable && q.result === 0 && q.fieldRate >= .6).length;
+    const { rareTakes, popularMisses } = player.rarity;
+    const rare = rareTakes.questions, losses = popularMisses.questions;
     const facts = [
       { id: 'months', label: 'Самый насыщенный месяц', text: peak.length ? peak.map(m => m.label).join(', ') + ': игр — ' + max + '.' : 'Нет опубликованных игр.', value: max, months: peak.map(m => m.month) },
       { id: 'teammates', label: 'Партнёры по году', text: 'Уникальных партнёров в опубликованных заявках — ' + player.diversity.teammates + '.', value: player.diversity.teammates },
       { id: 'lineups', label: 'Разные составы', text: 'Разных полностью известных заявок с участием игрока — ' + player.diversity.lineups + '.', value: player.diversity.lineups },
-      { id: 'rare', label: 'Редкие командные взятия', text: 'В турнирах с игроком команда взяла ' + rare + ' вопросов с долей поля ≤20% и минимум 30 ответами соперников.', value: rare },
-      { id: 'popularMisses', label: 'Материал для разбора', text: 'Команда не взяла ' + losses + ' вопросов с долей поля ≥60% в турнирах с игроком; это не личные ошибки.', value: losses }
+      { id: 'rare', label: 'Редкие командные взятия', text: 'В турнирах с игроком команда взяла ' + rare + ' вопросов с долей поля ≤20% и минимум 30 ответами соперников.', value: rare, tournamentIds: rareTakes.tournamentIds },
+      { id: 'popularMisses', label: 'Материал для разбора', text: 'Команда не взяла ' + losses + ' вопросов с долей поля ≥60% в турнирах с игроком; это не личные ошибки.', value: losses, tournamentIds: popularMisses.tournamentIds }
     ];
     if (player.best) facts.unshift({ id: 'best', label: 'Пик B', text: player.best.name + ': B = ' + format(player.best.performance) + '.', value: player.best.performance, tournamentId: player.best.id });
     const run = player.splits.relativeRuns.best;
-    if (run) facts.push({ id: 'field-run', label: 'Лучший отрезок к полю', text: 'С ' + run.firstDate.slice(0, 10) + ' по ' + run.lastDate.slice(0, 10) + ': в окне из пяти игр команда взяла ' + format(run.takeRate * 100, 1) + '% против ' + format(run.fieldTakeRate * 100, 1) + '% поля; сопоставимых вопросов — ' + run.questions + ', турниров с ними — ' + run.games + '. Это выбранный лучший отрезок, без проверки значимости.', value: run.delta, tournamentIds: run.ids });
+    if (run) facts.push({ id: 'field-run', label: 'Лучший отрезок к полю', text: 'С ' + run.firstDate.slice(0, 10) + ' по ' + run.lastDate.slice(0, 10) + ': в окне из пяти игр команда взяла ' + format(run.takeRate * 100, 1) + '% против ' + format(run.fieldTakeRate * 100, 1) + '% поля; сопоставимых вопросов — ' + run.questions + ', турниров с ними — ' + run.games + '. Это выбранный лучший отрезок, без проверки значимости.', value: run.delta, tournamentIds: run.tournamentIds, contextTournamentIds: run.ids });
     const rounds = player.splits.rounds;
-    if (rounds.eligible) facts.push({ id: 'round-balance', label: 'Старт и финиш', text: 'На одних и тех же ' + rounds.opening.games + ' турнирах первый тур: ' + format(rounds.opening.takeRate * 100, 1) + '% (' + rounds.opening.takes + '/' + rounds.opening.questions + '), последний: ' + format(rounds.final.takeRate * 100, 1) + '% (' + rounds.final.takes + '/' + rounds.final.questions + '). Разница с полем: ' + format(rounds.opening.delta * 100, 1) + ' → ' + format(rounds.final.delta * 100, 1) + ' п.п. Сложность вопросов и длина туров могут различаться.', value: rounds.delta });
+    if (rounds.eligible) facts.push({ id: 'round-balance', label: 'Старт и финиш', text: 'На одних и тех же ' + rounds.opening.games + ' турнирах первый тур: ' + format(rounds.opening.takeRate * 100, 1) + '% (' + rounds.opening.takes + '/' + rounds.opening.questions + '), последний: ' + format(rounds.final.takeRate * 100, 1) + '% (' + rounds.final.takes + '/' + rounds.final.questions + '). Разница с полем: ' + format(rounds.opening.delta * 100, 1) + ' → ' + format(rounds.final.delta * 100, 1) + ' п.п. Сложность вопросов и длина туров могут различаться.', value: rounds.delta, tournamentIds: rounds.opening.tournamentIds });
     const quarterly = player.splits.quarterChange;
     if (quarterly.eligible) facts.push({ id: 'quarter-progress', label: 'Квартальная дуга', text: quarterly.previous.label + ': средний B ' + format(quarterly.previous.avgPerformance) + ' (' + quarterly.previous.performanceGames + ' оценок); ' + quarterly.recent.label + ': ' + format(quarterly.recent.avgPerformance) + ' (' + quarterly.recent.performanceGames + '). Турниры, соперники и составы менялись.', value: quarterly.delta });
     return facts;
@@ -218,7 +241,7 @@
     const remaining = new Set(players.map(p => p.id));
     const specs = [
       { id: 'ronin', label: 'Ронин', metric: 'soloGames', value: p => p.timeline.filter(t => t.rosterSize === 1).length || null, text: p => 'Турниров с единственным участником в опубликованной заявке — ' + p.timeline.filter(t => t.rosterSize === 1).length + '. Заявка не подтверждает фактическое число людей за столом.' },
-      { id: 'small-roster', label: 'Малый отряд', metric: 'smallRosterGames', value: p => { const n = p.timeline.filter(t => t.rosterSize === 2 || t.rosterSize === 3).length; return n >= 2 ? n : null; }, text: p => 'Турниров с заявкой из двух–трёх участников — ' + p.timeline.filter(t => t.rosterSize === 2 || t.rosterSize === 3).length + '; учитываются только полностью известные составы.' },
+      { id: 'small-roster', label: 'Малый отряд', metric: 'smallRosterGames', value: p => { const n = p.timeline.filter(t => t.rosterSize === 2 || t.rosterSize === 3).length; return n >= 2 ? n : null; }, text: p => 'Турниров с заявкой на двоих — ' + p.timeline.filter(t => t.rosterSize === 2).length + ', с заявкой на троих — ' + p.timeline.filter(t => t.rosterSize === 3).length + '. Это опубликованный список участников, не фактическое число людей за столом.' },
       { id: 'rhythm', label: 'Хранитель ритма', metric: 'games', value: p => p.games, text: p => 'Опубликованных игр за год — ' + p.games + '.' },
       { id: 'high-bar', label: 'Острый клинок', metric: 'avgPerformance', value: p => p.performanceGames >= 10 ? p.avgPerformance : null, text: p => 'Средний командный B в играх с участником — ' + format(p.avgPerformance) + '; оценок — ' + p.performanceGames + '.' },
       { id: 'progress', label: 'Восходящий путь', metric: 'recentChange', value: p => p.splits.change.eligible && p.splits.change.delta > 0 ? p.splits.change.delta : null, text: p => 'Средний B последних пяти игр выше предыдущих пяти на ' + format(p.splits.change.delta) + '.' },
@@ -235,7 +258,11 @@
       const p = ranked.find(p => remaining.has(p.id));
       if (!p) continue;
       const score = spec.value(p), value = spec.metric === 'performanceSd' ? -score : score;
-      p.role = { id: spec.id, label: spec.label, evidence: spec.text(p), metric: spec.metric, value,
+      const source = p.timeline.filter(t => spec.id === 'ronin' ? t.rosterSize === 1 : spec.id === 'small-roster' ? t.rosterSize === 2 || t.rosterSize === 3
+        : spec.id === 'long-format' ? p._longIds.has(String(t.id)) : spec.id === 'autumn' ? Number(t.date.slice(5, 7)) >= 9 && Number(t.date.slice(5, 7)) <= 11
+          : ['high-bar', 'steady'].includes(spec.id) ? number(t.performance) : spec.id === 'progress' ? p.splits.change.previousIds.concat(p.splits.change.recentIds).includes(t.id) : true);
+      const units = { soloGames: 'games', smallRosterGames: 'games', games: 'games', avgPerformance: 'performance', recentChange: 'performance', performanceSd: 'performance', teammates: 'players', longGames: 'games', autumnGames: 'games', lineups: 'lineups', activeMonths: 'months', formats: 'formats' };
+      p.role = { id: spec.id, label: spec.label, evidence: spec.text(p), metric: spec.metric, value, unit: units[spec.metric] || 'count', tournamentIds: source.map(t => t.id),
         rankWithinYear: 1 + ranked.filter(other => spec.value(other) > score).length, descriptive: true };
       remaining.delete(p.id);
     }
@@ -250,7 +277,7 @@
       minPracticalEffect: number(o.minPracticalEffect) && o.minPracticalEffect >= 0 ? o.minPracticalEffect : .05 };
     const seen = new Set();
     const games = A.filter(Array.isArray(tournaments) ? tournaments : [], { year }).filter(t => {
-      if (t.resultsAvailable === false) return false;
+      if (t.resultsAvailable !== true || !number(t.score) || !validCalendarDate(t.date)) return false;
       if (t.id !== null && t.id !== undefined) { if (seen.has(String(t.id))) return false; seen.add(String(t.id)); }
       return true;
     }).slice().sort(chronological);
@@ -272,11 +299,12 @@
         diversity: { teammates: mates.length, lineups: unique(present.filter(knownRoster).map(t => roster(t).map(p => p.id).sort().join('|'))).length,
           formats: unique(present.filter(t => t.type !== null && t.type !== undefined).map(t => String(t.type))).length },
         distributions: { performance: performanceDistribution(present) }, role: null, facts: [], _longIds: longIds };
+      profile.difficultyBands = difficultyBands(pq); profile.rarity = rarity(pq);
       profile.distributions.rosterSizes = profile.splits.rosterSizes; profile.distributions.months = profile.months; profile.distributions.formats = profile.splits.formats;
       Object.assign(profile.splits, contextualSplits(present, pq, profile.splits.quarters));
       profile.topicHighlights = { positive: topics.filter(t => t.eligible && t.effect > 0).sort((a, b) => b.effect - a.effect), negative: topics.filter(t => t.eligible && t.effect < 0).sort((a, b) => a.effect - b.effect),
         supportedPositive: topics.filter(t => t.signal === 'positive').sort((a, b) => b.effect - a.effect), supportedNegative: topics.filter(t => t.signal === 'negative').sort((a, b) => a.effect - b.effect) };
-      profile.facts = playerFacts(profile, pq);
+      profile.facts = playerFacts(profile);
       return profile;
     }).sort((a, b) => b.games - a.games || a.name.localeCompare(b.name, 'ru'));
     const players = allPlayers.filter(p => p.eligible); assignRoles(players);
@@ -285,6 +313,7 @@
     const team = { summary, best: summary.best, worst: summary.worst, months: monthGroups(games, year), quarters: quarterGroups(games),
       topics: teamTopics, pairs: A.pairs(games.map(t => ({ ...t, players: roster(t) }))), rosterSizes: rosterGroups(games), formats: formatGroups(games), timeline: timeline(games),
       coverage: { ...coverage(questions, games), eligiblePlayers: players.length, allPlayers: allPlayers.length },
+      difficultyBands: difficultyBands(questions), rarity: rarity(questions),
       diversity: { players: allPlayers.length, lineups: unique(games.filter(knownRoster).map(t => roster(t).map(p => p.id).sort().join('|'))).length },
       distributions: { performance: performanceDistribution(games) } };
     return { version: '1.0.0', year, thresholds, team, players, allPlayers, methodology };

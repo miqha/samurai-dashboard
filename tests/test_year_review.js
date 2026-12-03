@@ -160,7 +160,10 @@ assert.equal(empty.team.summary.games, 0);
 assert.equal(empty.team.best, null);
 assert.equal(empty.team.months.length, 12);
 assert.equal(empty.players.length, 0);
-assert.equal(Y.build([null, { date: '2026-02-01' }], null).team.summary.games, 1);
+assert.equal(Y.build([null, { date: '2026-02-01' }], null).team.summary.games, 0);
+assert.equal(Y.build([game(99, [p1], '11', .5, { resultsAvailable: undefined })], null).team.summary.games, 0);
+assert.equal(Y.build([game(99, [p1], '11', .5, { score: null })], null).team.summary.games, 0);
+assert.equal(Y.build([game(99, [p1], '11', .5, { date: '2026-02-31T12:00:00Z' })], null).team.summary.games, 0);
 const browser = { SamuraiStats: A }; browser.window = browser;
 vm.runInNewContext(fs.readFileSync(path.join(__dirname, '../year-review-core.js'), 'utf8'), browser);
 assert.equal(browser.SamuraiYearReview.build(fixture, topics).team.summary.games, fixture.length);
@@ -188,9 +191,166 @@ for (const p of real.players) {
   if (p.splits.rounds.eligible) assert.equal(p.splits.rounds.opening.games, p.splits.rounds.final.games);
   if (p.splits.quarterChange.eligible) assert.ok(p.splits.quarterChange.previous.performanceGames >= 3 && p.splits.quarterChange.recent.performanceGames >= 3);
 }
+
+// Independent golden reconciliation starts at the cached official API rows,
+// not dashboard.json aggregates or any SamuraiStats helper. It deliberately
+// reconstructs publication, roster membership and each opponent answer ratio.
+const rawRoot = path.join(__dirname, '../data/raw');
+const readRaw = filename => JSON.parse(fs.readFileSync(path.join(rawRoot, filename), 'utf8')).data;
+const officialNumber = value => typeof value === 'number' && Number.isFinite(value);
+const average = values => values.length ? values.reduce((n, v) => n + v, 0) / values.length : null;
+const middle = values => {
+  const sorted = values.slice().sort((a, b) => a - b), n = sorted.length;
+  return n ? (sorted[Math.floor((n - 1) / 2)] + sorted[Math.ceil((n - 1) / 2)]) / 2 : null;
+};
+const sameIds = (actual, expected, message) => assert.deepEqual(actual.map(String).sort(), expected.map(String).sort(), message);
+const maybeClose = (actual, expected) => expected === null ? assert.equal(actual, null) : close(actual, expected);
+const allowedTags = new Set(topicSnapshot.taxonomy.map(tag => tag.id));
+const golden = [];
+for (const id of [...new Set(readRaw('tournaments.json').map(t => t.idtournament))]) {
+  const metadata = readRaw(id + '-meta.json'), results = readRaw(id + '-results.json');
+  const own = results.find(r => r.teamId === 100321), day = String(metadata.dateStart || '').slice(0, 10);
+  if (!day.startsWith('2026-') || day > dashboard.cutoff || !own || own.resultsAvailable !== true || !officialNumber(own.score)) continue;
+  const planned = Array.isArray(metadata.questionQty) ? metadata.questionQty : Object.keys(metadata.questionQty || {}).sort((a, b) => Number(a) - Number(b)).map(key => metadata.questionQty[key]);
+  const total = planned.filter(officialNumber).reduce((a, b) => a + b, 0) || String(own.mask || '').length;
+  const canceled = new Set((metadata.canceledQuestions || []).map(q => Number(typeof q === 'object' && q ? q.questionNumber ?? q.number : q)).filter(q => Number.isInteger(q) && q > 0));
+  const published = results.filter(r => r.resultsAvailable === true && officialNumber(r.score));
+  const other = published.filter(r => r.teamId !== 100321), members = own.players || [];
+  const ids = [...new Set(members.filter(p => p && p.id != null).map(p => String(p.id)))];
+  const known = members.length > 0 && members.every(p => p && p.id != null);
+  const b = officialNumber(own.rating?.b) && own.rating.b >= 0 ? own.rating.b : null;
+  const questions = [];
+  let round = 1, end = planned[0] || total;
+  const snapshot = dashboard.tournaments.find(t => t.id === id);
+  assert.ok(snapshot && snapshot.included, 'Every raw published year game is in the snapshot');
+  assert.equal(snapshot.date, metadata.dateStart); assert.equal(snapshot.totalQuestions, total);
+  assert.equal(snapshot.mask, own.mask); assert.equal(snapshot.score, own.score);
+  sameIds(snapshot.players.map(p => p.id), ids, 'Dashboard roster comes from our teamMembers, not team/field counts');
+  assert.equal(snapshot.rating?.b ?? null, b);
+  assert.equal(snapshot.fieldSize, published.length); assert.equal(snapshot.registeredTeams, results.length);
+  for (let index = 0; index < total; index++) {
+    while (index + 1 > end && round < planned.length) { end += planned[round]; round++; }
+    const observed = other.map(r => typeof r.mask === 'string' ? r.mask[index] : null).filter(mark => mark === '0' || mark === '1');
+    const successes = observed.filter(mark => mark === '1').length, field = observed.length ? successes / observed.length : null;
+    assert.equal(snapshot.fieldCounts[index], observed.length); assert.equal(snapshot.fieldSuccesses[index], successes);
+    if (canceled.has(index + 1) || field === null) assert.equal(snapshot.fieldRates[index], null);
+    else close(snapshot.fieldRates[index], Math.round(field * 1e6) / 1e6, 1e-6);
+    if (canceled.has(index + 1)) continue;
+    const mark = String(own.mask || '')[index];
+    if (mark !== '0' && mark !== '1') continue;
+    const annotation = topicSnapshot.played[id + ':' + (index + 1)];
+    const matched = annotation && annotation.status !== 'unavailable' && !annotation.cancelled && !annotation.canceled && (annotation.tournamentId == null || String(annotation.tournamentId) === String(id)) && (annotation.number == null || annotation.number === index + 1);
+    const tags = matched ? [...new Set((annotation.tags || []).filter(tag => allowedTags.has(tag)))] : [];
+    questions.push({ id, number: index + 1, result: Number(mark), field, count: observed.length, tags, matched: !!matched, ids, knownRoster: known, round });
+  }
+  golden.push({ id, name: metadata.name, date: metadata.dateStart, score: own.score, b, ids, size: known ? ids.length : null,
+    type: metadata.type?.id, total, month: Number(day.slice(5, 7)), quarter: Math.ceil(Number(day.slice(5, 7)) / 3), questions });
+}
+golden.sort((a, b) => a.date.localeCompare(b.date) || String(a.id).localeCompare(String(b.id)));
+sameIds(real.team.timeline.map(t => t.id), golden.map(t => t.id), 'Year scope equals published official API results');
+function reconcileGroup(group, games, label) {
+  const values = games.map(g => g.b).filter(officialNumber), qs = games.flatMap(g => g.questions);
+  assert.equal(group.games, games.length, label + ': game count');
+  assert.equal(group.performanceGames, values.length, label + ': B count');
+  maybeClose(group.avgPerformance, average(values)); maybeClose(group.medianPerformance, middle(values));
+  assert.equal(group.knownAnswers, qs.length, label + ': known 0/1 denominator');
+  assert.equal(group.takes, qs.reduce((sum, q) => sum + q.result, 0), label + ': takes');
+  maybeClose(group.takeRate, qs.length ? qs.reduce((sum, q) => sum + q.result, 0) / qs.length : null);
+  if (group.tournamentIds) sameIds(group.tournamentIds, games.map(g => g.id), label + ': source IDs');
+}
+function reconcileQuestions(actual, qs, label) {
+  const takes = qs.reduce((sum, q) => sum + q.result, 0), expected = qs.reduce((sum, q) => sum + q.field, 0);
+  assert.equal(actual.questions, qs.length, label + ': question count');
+  assert.equal(actual.takes, takes); assert.equal(actual.games, new Set(qs.map(q => q.id)).size);
+  maybeClose(actual.takeRate, qs.length ? takes / qs.length : null);
+  maybeClose(actual.fieldTakeRate, qs.length ? expected / qs.length : null);
+  maybeClose(actual.delta, qs.length ? (takes - expected) / qs.length : null);
+  sameIds(actual.tournamentIds, [...new Set(qs.map(q => q.id))], label + ': question source IDs');
+}
+function reconcileBands(bands, qs) {
+  assert.equal(bands.length, 5);
+  const reliable = qs.filter(q => q.count >= 30 && q.field !== null);
+  const edges = [.2, .4, .6, .8, 1];
+  bands.forEach((band, i) => reconcileQuestions(band, reliable.filter(q => q.field <= edges[i] && (i === 0 || q.field > edges[i - 1])), 'difficulty band ' + i));
+  assert.equal(bands.reduce((sum, band) => sum + band.questions, 0), reliable.length);
+}
+reconcileGroup(real.team.summary, golden, 'team');
+assert.equal(real.team.summary.officialScore, golden.reduce((sum, g) => sum + g.score, 0));
+close(real.team.best.performance, Math.max(...golden.map(g => g.b).filter(officialNumber)));
+real.team.months.forEach(m => reconcileGroup(m, golden.filter(g => g.month === m.month), 'team month ' + m.month));
+real.team.quarters.forEach(q => reconcileGroup(q, golden.filter(g => g.quarter === q.quarter), 'team quarter ' + q.quarter));
+real.team.rosterSizes.forEach(r => reconcileGroup(r, golden.filter(g => g.size === r.size), 'team roster size ' + r.size));
+reconcileBands(real.team.difficultyBands, golden.flatMap(g => g.questions));
+const goldPlayerIds = [...new Set(golden.flatMap(g => g.ids))];
+sameIds(real.allPlayers.map(p => p.id), goldPlayerIds);
+sameIds(real.players.map(p => p.id), goldPlayerIds.filter(id => golden.filter(g => g.ids.includes(id)).length >= 10));
+const eligibleWithoutTopics = Y.build(dashboard.tournaments, null).players;
+for (const player of real.allPlayers) {
+  const games = golden.filter(g => g.ids.includes(player.id)), qs = games.flatMap(g => g.questions);
+  reconcileGroup(player.summary, games, 'player ' + player.id);
+  sameIds(player.timeline.map(t => t.id), games.map(g => g.id));
+  for (const t of player.timeline) {
+    const raw = games.find(g => g.id === t.id); assert.equal(t.rosterSize, raw.size); assert.equal(t.performance, raw.b);
+  }
+  player.months.forEach(m => reconcileGroup(m, games.filter(g => g.month === m.month), 'player month'));
+  player.splits.quarters.forEach(q => reconcileGroup(q, games.filter(g => g.quarter === q.quarter), 'player quarter'));
+  player.splits.rosterSizes.forEach(r => reconcileGroup(r, games.filter(g => g.size === r.size), 'player roster size'));
+  assert.equal(player.splits.rosterSizes.reduce((sum, r) => sum + r.games, 0), games.length);
+  const mates = [...new Set(games.flatMap(g => g.ids).filter(id => id !== player.id))];
+  sameIds(player.teammates.map(p => p.id), mates);
+  player.teammates.forEach(mate => reconcileGroup(mate, games.filter(g => g.ids.includes(mate.id)), 'teammate ' + mate.id));
+  assert.equal(player.diversity.teammates, mates.length);
+  assert.equal(player.diversity.lineups, new Set(games.filter(g => g.size !== null).map(g => g.ids.slice().sort().join('|'))).size);
+  reconcileBands(player.difficultyBands, qs);
+  const reliable = qs.filter(q => q.count >= 30 && q.field !== null);
+  reconcileQuestions(player.rarity.rareTakes, reliable.filter(q => q.result === 1 && q.field <= .2), 'rare takes');
+  reconcileQuestions(player.rarity.popularMisses, reliable.filter(q => q.result === 0 && q.field >= .6), 'popular misses');
+  const allQuestions = golden.flatMap(g => g.questions);
+  for (const theme of player.topics) {
+    const selected = allQuestions.filter(q => q.tags.includes(theme.id) && q.field !== null && q.count >= 30);
+    const present = selected.filter(q => q.ids.includes(player.id)), absent = selected.filter(q => q.knownRoster && !q.ids.includes(player.id));
+    reconcileQuestions(theme.with, present, 'topic with ' + theme.id);
+    reconcileQuestions(theme.without, absent, 'topic without ' + theme.id);
+    maybeClose(theme.effect, present.length && absent.length ? average(present.map(q => q.result - q.field)) - average(absent.map(q => q.result - q.field)) : null);
+    assert.equal(theme.eligible, present.length >= 10 && absent.length >= 10 && new Set(present.map(q => q.id)).size >= 3 && new Set(absent.map(q => q.id)).size >= 3);
+    if (theme.uncertainty.available) {
+      const deleteOneVariance = rows => {
+        const ids = [...new Set(rows.map(q => q.id))], leaveOut = ids.map(id => average(rows.filter(q => q.id !== id).map(q => q.result - q.field)));
+        return (ids.length - 1) / ids.length * leaveOut.reduce((sum, value) => sum + (value - average(leaveOut)) ** 2, 0);
+      };
+      close(theme.uncertainty.standardError, Math.sqrt(deleteOneVariance(present) + deleteOneVariance(absent)));
+      assert.equal(theme.uncertainty.includesZero, theme.uncertainty.low <= 0 && theme.uncertainty.high >= 0);
+    }
+  }
+  if (player.eligible) {
+    assert.equal(player.role.id, eligibleWithoutTopics.find(p => p.id === player.id).role.id, 'Roles do not depend on uncertain themes');
+    if (player.role.id === 'small-roster') assert.equal(player.role.value, games.filter(g => g.size === 2 || g.size === 3).length);
+    if (player.role.id === 'ronin') assert.equal(player.role.value, games.filter(g => g.size === 1).length);
+  }
+}
+for (const pair of real.team.pairs) {
+  const ids = pair.players.map(p => p.id), games = golden.filter(g => ids.every(id => g.ids.includes(id)));
+  reconcileGroup(pair, games, 'pair ' + pair.id);
+}
+const marchenko = real.players.find(p => p.id === '328264');
+const rawMarchenko = golden.filter(g => g.ids.includes('328264'));
+assert.equal(marchenko.splits.rosterSizes.find(r => r.size === 2)?.games || 0, rawMarchenko.filter(g => g.size === 2).length);
+sameIds(marchenko.splits.rosterSizes.find(r => r.size === 3)?.tournamentIds || [], rawMarchenko.filter(g => g.size === 3).map(g => g.id));
+// Exact threshold boundaries belong to only one difficulty band; below-30
+// fields cannot enter this distribution or any source drilldown.
+const boundaries = game(70, [p1], '1010101', .5, { fieldRates: [0, .2, .4, .6, .8, 1, .2], fieldCounts: [30, 30, 30, 30, 30, 30, 29] });
+const boundaryReview = Y.build([boundaries], topicsFor([boundaries]));
+assert.deepEqual(boundaryReview.team.difficultyBands.map(b => b.questions), [2, 1, 1, 1, 1]);
+assert.ok(boundaryReview.team.difficultyBands.every(b => b.tournamentIds.length === 1 && b.tournamentIds[0] === 70));
+const paddedRounds = [1, 2, 3].map(id => game(id, [p1], '10101010', .5, { questionQty: [4, 4, 0] }));
+const paddedBalance = Y.build(paddedRounds, null).allPlayers[0].splits.rounds;
+assert.equal(paddedBalance.eligible, true, 'An empty padding entry is not an extra final tour');
+assert.equal(paddedBalance.opening.questions, 12);
+assert.equal(paddedBalance.final.questions, 12);
+sameIds(paddedBalance.opening.tournamentIds, paddedBalance.final.tournamentIds);
 function finiteTree(value) {
   if (typeof value === 'number') assert.ok(Number.isFinite(value));
   else if (value && typeof value === 'object') Object.values(value).forEach(finiteTree);
 }
 finiteTree(real); finiteTree(empty);
-console.log(`year review: all checks passed; snapshot ${real.team.summary.games} games, ${real.players.length} eligible players, ${real.team.coverage.comparableQuestions} comparable classified questions`);
+console.log(`year review: focused and independent raw API reconciliation passed; ${real.team.summary.games} games, ${real.players.length} eligible players, ${real.team.coverage.comparableQuestions} comparable classified questions; Marchenko roster sizes ${marchenko.splits.rosterSizes.map(r => r.size + ':' + r.games).join(', ')}`);
