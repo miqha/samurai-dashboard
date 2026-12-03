@@ -29,7 +29,7 @@
   let scrollTarget = null;
   let selected = all, summary = A.summarize(all), dialogChart = null;
   const colors={red:'#d95140',green:'#7d9a68',gray:'#c5cdb7',ink:'#68785a',line:'#edf0e5',blue:'#7395a1'};
-  const names={focus:['Фокус команды','ОТ НАБЛЮДЕНИЯ К ПРАКТИКЕ','Следующий шаг команды'],play:['Что сыграть','АКТУАЛЬНЫЙ КАТАЛОГ','Следующая игра'],overview:['Обзор команды','КОМАНДА В ЦИФРАХ','Большая картина'],tournaments:['Турниры','ВЕСЬ ПУТЬ КОМАНДЫ','История выступлений'],questions:['Вопросы','ВГЛУБЬ ПАКЕТА','Каждый вопрос важен'],players:['Игроки','ЛЮДИ ЗА СТОЛОМ','Команда в лицах'],personal:['Моя статистика','ВАШ ПУТЬ В КОМАНДЕ','Моя статистика'],training:['Тренировки','ПРАКТИКА В ДОДЗЁ','Тренировка внимания'],roster:['Размер состава','СОСТАВ И РЕЗУЛЬТАТ','Размер состава и результат'],authors:['Авторы и редакторы','СТИЛЬ И СОВПАДЕНИЯ','На одной волне'],insights:['Инсайды','ОТ ЦИФР К НАБЛЮДЕНИЯМ','Что говорят данные'],method:['Источники и методика','ПРОЗРАЧНЫЕ ПРАВИЛА','Как устроены цифры']};
+  const names={focus:['Фокус команды','ОТ НАБЛЮДЕНИЯ К ПРАКТИКЕ','Следующий шаг команды'],play:['Что сыграть','АКТУАЛЬНЫЙ КАТАЛОГ','Следующая игра'],overview:['Обзор команды','КОМАНДА В ЦИФРАХ','Большая картина'],tournaments:['Турниры','ВЕСЬ ПУТЬ КОМАНДЫ','История выступлений'],questions:['Вопросы','ВГЛУБЬ ПАКЕТА','Каждый вопрос важен'],players:['Игроки','ЛЮДИ ЗА СТОЛОМ','Команда в лицах'],personal:['Моя статистика','ВАШ ПУТЬ В КОМАНДЕ','Моя статистика'],training:['Тренировки','ПРАКТИКА В ДОДЗЁ','Тренировка внимания'],roster:['Размер состава','СОСТАВ И РЕЗУЛЬТАТ','Размер состава и результат'],authors:['Авторы и редакторы','СТИЛЬ И СОВПАДЕНИЯ','На одной волне'],'year-review':['Итоги года','САМУРАЙСКАЯ САМОИЗОЛЯЦИЯ','Итоги года'],method:['Источники и методика','ПРОЗРАЧНЫЕ ПРАВИЛА','Как устроены цифры']};
   const tableEmpty = msg => `<div class="no-data">${e(msg||'Нет данных для этого среза.')}</div>`;
   const perf = t => A.performance(t);
   const performanceTag = v => finite(v) ? `<span class="performance-tag">${num(v)}</span>` : dash;
@@ -83,23 +83,27 @@
   function render(){
     const sequence = ++renderSequence;
     window.SamuraiPlanner?.hide();
+    if(state.view!=='year-review')window.SamuraiYearReviewView?.hide();
     window.SamuraiTrainingView?.setActive(state.view==='training');
     const personal=state.view==='personal';
+    const yearReview=state.view==='year-review';
     selected=personal&&!state.personalPlayer?[]:A.filter(D.tournaments,{year:state.year,type:state.type,player:personal?state.personalPlayer:state.player});
     summary=A.summarize(selected);clearCharts();
     const [crumb,eyebrow,title]=names[state.view];$('#breadcrumb').textContent=crumb;$('#sectionEyebrow').textContent=eyebrow;$('#pageTitle').innerHTML=`${e(title)}<span class="red">.</span>`;
     $$('#navigation button').forEach(b=>{b.classList.toggle('active',b.dataset.view===state.view);b.setAttribute('aria-current',b.dataset.view===state.view?'page':'false');});
     $$('.view').forEach(v=>v.classList.toggle('active',v.dataset.section===state.view));$('#hero').hidden=state.view!=='overview';
+    $('#yearReviewBanner').hidden=state.view!=='overview';
     $('#filterCount').textContent=personal&&!state.personalPlayer?'Выберите игрока':plural(selected.length,'турнир','турнира','турниров');
     const sorted=[...selected].sort((a,b)=>a.date.localeCompare(b.date));$('#periodLabel').textContent=sorted.length?`${date(sorted[0].date)} — ${date(sorted.at(-1).date)}`:personal&&!state.personalPlayer?'Выберите своё имя':'Нет выступлений';
-    const special=state.view==='method'||state.view==='play'||state.view==='training',allowEmpty=special||personal||state.view==='focus';
+    const special=yearReview||state.view==='method'||state.view==='play'||state.view==='training',allowEmpty=special||personal||state.view==='focus';
     $('#emptyState').hidden=selected.length>0||allowEmpty;$('#views').hidden=!selected.length&&!allowEmpty;$('.filters').hidden=special;
     $('#globalPlayerFilter').hidden=personal;
     $('#globalYearFilter').hidden=personal||state.view==='players';
-    $('#exportCsv').disabled=state.view==='training'||(personal&&!state.personalPlayer);
+    if(yearReview)$('#periodLabel').textContent='2026 год';
+    $('#exportCsv').disabled=yearReview||state.view==='training'||(personal&&!state.personalPlayer);
     if(!selected.length&&!allowEmpty)return;
     const draw = () => {
-      ({focus:renderFocus,play:()=>window.SamuraiPlanner?.render(),overview:renderOverview,tournaments:renderTournaments,questions:renderQuestions,players:renderPlayers,personal:renderPersonal,training:renderTraining,roster:renderRoster,authors:renderAuthors,insights:renderInsights,method:renderMethod}[state.view])();
+      ({focus:renderFocus,play:()=>window.SamuraiPlanner?.render(),overview:renderOverview,tournaments:renderTournaments,questions:renderQuestions,players:renderPlayers,personal:renderPersonal,training:renderTraining,roster:renderRoster,authors:renderAuthors,'year-review':()=>window.SamuraiYearReviewView?.render(),method:renderMethod}[state.view])();
       window.SamuraiPlanner?.checkWhenNeeded?.();
       if(scrollTarget){
         document.getElementById(scrollTarget)?.scrollIntoView({block:'start'});
@@ -111,7 +115,7 @@
       draw();
       return;
     }
-    const mount = $({focus:'#focusRoot',questions:'#questionTopics',training:'#trainingRoot'}[state.view]);
+    const mount = $({focus:'#focusRoot',questions:'#questionTopics',training:'#trainingRoot','year-review':'#yearReviewRoot'}[state.view]);
     mount.innerHTML = '<p class="notice" role="status">Загружаются данные раздела…</p>';
     loadAssets(needed).then(() => {
       if (sequence === renderSequence) draw();
@@ -126,7 +130,6 @@
     const s=summary;
     $('#kpis').innerHTML=kpi('Средний перфоманс B',num(s.avgPerformance),`${num(s.performanceGames)} из ${num(s.games)} игр с оценкой`,'↗')+kpi('Медианный перфоманс B',num(s.medianPerformance),'Середина результатов выбранных игр','◎')+kpi('Сыграно турниров',num(s.games),`${num(s.totalQuestions)} действительных вопросов`,'⚑')+kpi('Взято вопросов',num(s.officialScore),`${pct(s.takeRate)} известных действительных вопросов`,'✓');
     drawTrend();drawDifficulty();drawRounds();$('#recentTable').innerHTML=tournamentTable([...selected].sort((a,b)=>b.date.localeCompare(a.date)).slice(0,5),false);
-    const insights=buildInsights();const featured=insights.find(i=>i.type==='growth')||insights[0];$('#featuredInsight').innerHTML=featured?`<h3>${e(featured.title)}</h3><p>${e(featured.text)}</p>`:'<h3>История только начинается</h3><p>Чем больше выступлений, тем яснее виден почерк команды.</p>';
   }
   function drawTrend(){
     const ts=[...selected].sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id),isP=state.trend==='performance';
@@ -281,23 +284,6 @@
     if(!rows.length)return noChart(id,author?'Нет авторских групп хотя бы с 12 известными вопросами.':'Нет редакторов хотя бы с 3 турнирами.');rows=[...rows].reverse();let o=base();o.grid={left:Math.min(240,Math.max(120,innerWidth*.17)),right:35,top:12,bottom:38};o.xAxis={...o.xAxis,type:'value',min:0,axisLabel:{...o.xAxis.axisLabel,formatter:author?'{value}%':'{value}'}};if(author)o.xAxis.max=100;o.yAxis={type:'category',data:rows.map(r=>r.name),axisLine:{show:false},axisTick:{show:false},axisLabel:{fontSize:9,color:'#718260',width:o.grid.left-15,overflow:'truncate'}};o.tooltip.formatter=p=>{const r=rows[p[0].dataIndex];return `<b>${e(r.name)}</b><br>${r.games} турниров${author?` · ${r.knownAnswers} известных вопросов<br>Взято: ${r.takes} · ${pct(r.takeRate)}<br>Среднее поля: ${pct(r.fieldTakeRate)}`:`<br>Средний перфоманс: <b>${num(r.avgPerformance)}</b><br>Медиана: ${num(r.medianPerformance)}<br>Игр с оценкой: ${num(r.performanceGames)}`}<br><small>${author?'Групповые титры диапазонов вопросов':'Ассоциация по полному пакету; редакторы пересекаются'}</small>`;};
     o.series=[{name:author?'Команда':'Средний перфоманс',type:'bar',data:rows.map(r=>author?r.takeRate*100:r.avgPerformance),barMaxWidth:author?9:13,itemStyle:{color:colors.red,borderRadius:[0,3,3,0]}}];if(author){o.legend={data:['Команда','Поле'],bottom:0,itemWidth:8,itemHeight:8,textStyle:{fontSize:9,color:'#929d83'}};o.series.push({name:'Поле',type:'bar',data:rows.map(r=>finite(r.fieldTakeRate)?r.fieldTakeRate*100:null),barMaxWidth:9,itemStyle:{color:'#c1ccb1',borderRadius:[0,3,3,0]}});}chart(id,o);
   }
-  function buildInsights(){
-    const ts=[...selected].sort((a,b)=>a.date.localeCompare(b.date)||a.id-b.id),s=summary,qs=A.questionDetails(ts),rs=A.byRound(ts),ps=A.byPlayer(ts),out=[];
-    const add=(type,title,text,value)=>out.push({type,title,text,value});
-    const years=[...new Set(ts.map(t=>t.date.slice(0,4)))].sort(),ys=years.map(y=>({year:y,...A.summarize(ts.filter(t=>t.date.startsWith(y)))})).filter(y=>y.performanceGames>=10);if(ys.length>=2){const first=ys.at(-2),last=ys.at(-1),delta=last.avgPerformance-first.avgPerformance;add('growth',delta>=0?`${last.year}: перфоманс выше`:`${last.year}: повод для разбора`,`Средний перфоманс: ${num(first.avgPerformance)} в ${first.year} (${first.performanceGames} игр) → ${num(last.avgPerformance)} в ${last.year} (${last.performanceGames} игр). Разница ${signed(delta,0)}. Это сравнение выступлений при разных составах и пакетах.`,`${signed(delta,0)} перфоманса`);}else {const rated=ts.filter(t=>finite(perf(t)));if(rated.length>=10){const n=Math.min(10,Math.floor(rated.length/2)),first=A.summarize(rated.slice(0,n)),last=A.summarize(rated.slice(-n)),delta=last.avgPerformance-first.avgPerformance;add('growth',delta>=0?'Последние выступления сильнее':'Перфоманс последних игр ниже',`В первых ${n} играх с оценкой средний перфоманс ${num(first.avgPerformance)}, в последних ${n} — ${num(last.avgPerformance)}. Разница ${signed(delta,0)}; состав и период не разделены.`,`${signed(delta,0)} перфоманса`);}}
-    const best=ts.filter(t=>finite(perf(t))).sort((a,b)=>perf(b)-perf(a))[0];if(best)add('record','Выступление, которое стоит помнить',`«${best.name}»: ${best.score} из ${A.summarize([best]).totalQuestions}, место ${num(best.position,1)} из ${best.fieldSize}. Максимальный перфоманс в выбранном срезе.`,`${num(perf(best))} перфоманса`);
-    const comparable=qs.filter(q=>(q.result===0||q.result===1)&&finite(q.fieldRate));if(comparable.length)add('opportunity','Потери на доступных вопросах',`${s.popularMisses} вопросов не взяты, хотя на каждый ответило хотя бы 60% остальных команд. Это материал для разбора версий и выбора ответа.`,`${s.popularMisses} вопросов`);
-    if(s.rareTakes)add('strength','Сложные вопросы вам по силам',`На ${s.rareTakes} взятых вопросах ответили не более 20% остальных команд. Сравнение сделано с полем каждого турнира, без самой команды.`,`${s.rareTakes} редких взятий`);
-    const supported=rs.filter(r=>r.games>=Math.max(5,Math.ceil(ts.length/2)));if(supported.length>1){const bestR=[...supported].sort((a,b)=>b.takeRate-a.takeRate)[0],worstR=[...supported].sort((a,b)=>a.takeRate-b.takeRate)[0];add('rhythm','Найдите свой игровой ритм',`${bestR.name}: ${pct(bestR.takeRate)} (${bestR.takes}/${bestR.knownAnswers}); ${worstR.name.toLowerCase()}: ${pct(worstR.takeRate)} (${worstR.takes}/${worstR.knownAnswers}). Различаются вопросы и наборы турниров — это повод проверить гипотезу, а не вывод об усталости.`,`${pct(bestR.takeRate)} · ${bestR.name.toLowerCase()}`);}
-    const reliableQ=A.byQuestion(ts,'round').filter(q=>q.knownAnswers>=20);if(reliableQ.length>1){const bestQ=[...reliableQ].sort((a,b)=>b.takeRate-a.takeRate)[0],worstQ=[...reliableQ].sort((a,b)=>a.takeRate-b.takeRate)[0];add('questions','Номера со своим характером',`№${bestQ.number} в туре: ${pct(bestQ.takeRate)} (${bestQ.takes}/${bestQ.knownAnswers}); №${worstQ.number}: ${pct(worstQ.takeRate)} (${worstQ.takes}/${worstQ.knownAnswers}). Сравните с полем на вкладке «Вопросы»: порядок не отделён от сложности.`,`№${bestQ.number} ↗ · №${worstQ.number} ↘`);}
-    const regular=ps.filter(p=>p.games>=10).sort((a,b)=>b.games-a.games)[0];if(regular)add('people','Точка сборки команды',`${regular.name} указан(а) в ${regular.games} из ${ts.length} турнирных составов среза. Средний перфоманс команды в этих играх — ${num(regular.avgPerformance)} (${regular.performanceGames} игр с оценкой). Это участие по заявке, а не число личных ответов.`,`${regular.games} турниров`);
-    const editorRows=A.byEditor(ts).filter(r=>r.performanceGames>=5&&finite(r.avgPerformance)).sort((a,b)=>b.avgPerformance-a.avgPerformance);if(editorRows.length){const r=editorRows[0];add('editors','Редакторский почерк',`${r.name} указан(а) редактором ${r.games} сыгранных пакетов: средний перфоманс команды ${num(r.avgPerformance)} (${r.performanceGames} игр с оценкой). Максимальное среднее среди редакторов от 5 оценок; соавторов пакета и состав команды здесь не разделяем.`,`${num(r.avgPerformance)} перфоманса`);}
-    const playerRows=ps.filter(p=>p.performanceGames>=10).sort((a,b)=>b.avgPerformance-a.avgPerformance);if(playerRows.length>1){const p=playerRows[0];add('lineup','Составы сильных выступлений',`${p.name} входит в ${p.games} заявленных составов: средний перфоманс команды ${num(p.avgPerformance)} (${p.performanceGames} игр с оценкой). Максимальное среднее среди игроков от 10 оценок. Это совпадение по турнирам, а не оценка личного вклада.`,`${num(p.avgPerformance)} перфоманса`);}
-    if(s.longestTakeStreak)add('streak','Когда всё складывается',`Лучшая непрерывная серия — ${s.longestTakeStreak} взятых вопросов в одном турнире. Неизвестный или снятый вопрос прерывает серию; граница тура не прерывает.`,`${s.longestTakeStreak} подряд`);
-    const covered=qs.filter(q=>(q.result===0||q.result===1)&&q.authorGroups?.length).length;add('coverage','Авторский срез — часть истории',`Явные авторские титры покрывают ${num(covered)} из ${num(s.knownAnswers)} известных ответов (${pct(s.knownAnswers?covered/s.knownAnswers:null)}). Источник даёт группы авторов диапазона, поэтому эти титры не устанавливают индивидуальное авторство. Отдельная разбивка по типам использует сопоставленные вопросы GotQuestions.`,pct(s.knownAnswers?covered/s.knownAnswers:null));
-    return out;
-  }
-  function renderInsights(){const ins=buildInsights();$('#insightGrid').innerHTML=ins.map((i,n)=>`<article class="insight-card"><div class="insight-no">НАБЛЮДЕНИЕ ${String(n+1).padStart(2,'0')}<span>${['✦','↗','◎','侍'][n%4]}</span></div><h3>${e(i.title)}</h3><p>${e(i.text)}</p>${i.value?`<div class="insight-value">${e(i.value)}</div>`:''}</article>`).join('');}
   function renderMethod(){
     const c=D.coverage||{},s=A.summarize(all);
     const refresh = D.source?.refresh;

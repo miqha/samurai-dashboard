@@ -20,6 +20,7 @@ const attrs = tag => Object.fromEntries([...tag.matchAll(/([\w-]+)="([^"]*)"/g)]
 const camel = name => name.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 const elements = new Map(), documentEvents = new Map(), windowEvents = new Map();
 const exportsCreated = [], anchorsCreated = [];
+let yearReviewRenders = 0;
 let documentStub;
 
 class Element {
@@ -139,6 +140,7 @@ const E = {
 };
 const context = {
   document: documentStub, echarts: E, SAMURAI_DATA: D, SamuraiStats: A, SamuraiRosterStats: R,
+  SamuraiYearReviewView: { render() { yearReviewRenders++; }, hide() {} },
   matchMedia: () => ({ matches: true }), innerWidth: 1400, location: { hash: '' },
   console, setTimeout, clearTimeout, Blob,
   URL: { createObjectURL(blob) { exportsCreated.push(blob); return 'blob:dashboard-test'; }, revokeObjectURL() {} },
@@ -168,7 +170,7 @@ for (const id of ['filterYear', 'filterType', 'filterPlayer']) {
 
 // A representative matrix includes every year/type, every player, and empty
 // intersections. Every data route is rendered for each selected filter triple.
-const routes = ['overview', 'tournaments', 'questions', 'players', 'roster', 'authors', 'insights', 'method'];
+const routes = ['overview', 'tournaments', 'questions', 'players', 'roster', 'authors', 'year-review', 'method'];
 const years = ['all', ...new Set(all.map(t => t.date.slice(0, 4)))];
 const types = ['all', ...new Set(all.map(t => String(t.type)))];
 // Also probe IDs appearing only in excluded registrations: stale filter values
@@ -181,11 +183,19 @@ for (const year of years) for (const type of types) for (const player of players
   Object.assign(app.state, { year, type, player });
   const expected = A.filter(D.tournaments, { year, type, player });
   for (const route of routes) {
+    const previousReviewRenders = yearReviewRenders;
     app.go(route); renders++;
+    const independent = route === 'method' || route === 'year-review';
     assert.equal(app.selected.length, expected.length, `${year}/${type}/${player}/${route}`);
-    assert.equal(elements.get('views').hidden, !expected.length && route !== 'method');
-    assert.equal(elements.get('emptyState').hidden, expected.length > 0 || route === 'method');
-    assert.equal(filters.hidden, route === 'method');
+    assert.equal(elements.get('views').hidden, !expected.length && !independent);
+    assert.equal(elements.get('emptyState').hidden, expected.length > 0 || independent);
+    assert.equal(filters.hidden, independent);
+    assert.equal(elements.get('yearReviewBanner').hidden, route !== 'overview');
+    if (route === 'year-review') {
+      assert.equal(yearReviewRenders, previousReviewRenders + 1);
+      assert.equal(elements.get('periodLabel').textContent, '2026 год');
+      assert.equal(elements.get('exportCsv').disabled, true);
+    }
     assert.equal(views.filter(v => v.classList.contains('active')).length, 1);
     assert.ok(!elements.get('pageTitle').innerHTML.includes('undefined'));
     if (!expected.length) emptyRenders++;

@@ -16,6 +16,8 @@
   <link rel="stylesheet" href="topic-tags.css">
   <link rel="stylesheet" href="focus.css">
   <link rel="stylesheet" href="mistakes.css">
+  <link rel="stylesheet" href="year-review-art.css">
+  <link rel="stylesheet" href="year-review.css">
 </head>
 <body>
   <a class="skip" href="#main">Перейти к содержимому</a>
@@ -33,7 +35,7 @@
       <button data-view="roster"><span class="nav-icon">◌</span> Размер состава <span class="nav-short">05</span></button>
       <button data-view="authors"><span class="nav-icon">✎</span> Авторы и редакторы <span class="nav-short">06</span></button>
       <button data-view="training"><span class="nav-icon">◷</span> Тренировки <span class="nav-short">▶</span></button>
-      <button data-view="insights"><span class="nav-icon">✦</span> Инсайды <span class="nav-short">07</span></button>
+      <button type="button" data-view="year-review"><span class="nav-icon" aria-hidden="true">✦</span> Итоги года</button>
     </nav>
     <div class="sidebar-bottom"><div class="sidebar-note"><span class="tiny-enso"></span><p>Путь команды —<br>в каждом вопросе.</p></div><button class="method-link" data-view="method">ⓘ Как считаем статистику <span>↗</span></button><a href="https://rating.chgk.info/team/100321" target="_blank" rel="noopener">Команда на турнирном сайте ↗</a><div class="snapshot-label" id="snapshotLabel">Снимок данных · загрузка</div></div>
   </aside>
@@ -44,6 +46,13 @@
         <div id="dataUpdateStatus"></div>
         <progress id="dataUpdateProgress" max="10" value="0"></progress>
         <p id="dataUpdateDetail"></p>
+      </section>
+      <section class="year-review-banner" id="yearReviewBanner" aria-labelledby="yearReviewBannerTitle">
+        <div class="year-review-banner-copy">
+          <h2 id="yearReviewBannerTitle">Итоги года</h2>
+          <p>Как команда сыграла в 2026 году</p>
+        </div>
+        <button type="button" class="year-review-banner-cta" data-view="year-review">Смотреть итоги</button>
       </section>
       <section class="hero" id="hero">
         <div class="hero-copy"><div class="eyebrow"><span></span> САМУРАЙСКАЯ САМОИЗОЛЯЦИЯ · #100321</div><h1>Искусство<br>брать <em>сложное.</em></h1><p>Вся история команды в цифрах. Найдите свой ритм,<br class="desktop-break"> сильные стороны и следующий шаг.</p><div class="hero-tags"><span>⌖ Санкт-Петербург</span><span>Ранее «Вафля в тесте»</span></div></div>
@@ -56,7 +65,7 @@
       <div id="views">
         <section class="view active" data-section="overview">
           <div class="kpi-grid" id="kpis"></div>
-          <div class="grid two-one"><article class="panel"><div class="panel-head"><div><div class="eyebrow muted">ДИНАМИКА ФОРМЫ</div><h3>Каждая игра — новый шаг</h3></div><div class="segmented" id="trendMode"><button data-mode="performance" class="active">Перфоманс B</button><button data-mode="rate">Взятие</button></div></div><p class="chart-note" id="trendNote">Турнирный балл B · выше — лучше · пунктир: среднее за 5 игр</p><div id="trendChart" class="chart tall" role="img" aria-label="График динамики выступлений"></div><div class="chart-footer"><span class="legend"><i class="red-bg"></i> Команда <i class="gray-bg"></i> Среднее за 5 игр</span><span>Выделите область для увеличения</span></div></article><article class="panel insight-panel"><div class="eyebrow">НАБЛЮДЕНИЕ</div><div class="insight-symbol">✦</div><div id="featuredInsight"></div><button class="text-button" data-view="insights">Все инсайды <span>↗</span></button></article></div>
+          <article class="panel"><div class="panel-head"><div><div class="eyebrow muted">ДИНАМИКА ФОРМЫ</div><h3>Каждая игра — новый шаг</h3></div><div class="segmented" id="trendMode"><button data-mode="performance" class="active">Перфоманс B</button><button data-mode="rate">Взятие</button></div></div><p class="chart-note" id="trendNote">Турнирный балл B · выше — лучше · пунктир: среднее за 5 игр</p><div id="trendChart" class="chart tall" role="img" aria-label="График динамики выступлений"></div><div class="chart-footer"><span class="legend"><i class="red-bg"></i> Команда <i class="gray-bg"></i> Среднее за 5 игр</span><span>Выделите область для увеличения</span></div></article>
           <div class="grid equal"><article class="panel"><div class="panel-head"><div><div class="eyebrow muted">СЛОЖНОСТЬ ВОПРОСОВ</div><h3>Сложность отдельных вопросов</h3></div><span class="pill">Команда vs поле</span></div><p class="chart-note">Взятие по доле команд, ответивших на вопрос</p><div id="difficultyChart" class="chart" role="img" aria-label="Взятие в зависимости от сложности"></div></article><article class="panel"><div class="panel-head"><div><div class="eyebrow muted">РИТМ ИГРЫ</div><h3>От старта до последнего тура</h3></div></div><p class="chart-note">Среднее взятие команды и поля по турам. Число игр различается — смотрите подсказку.</p><div id="roundChart" class="chart" role="img" aria-label="Взятие по турам"></div></article></div>
           <article class="panel"><div class="panel-head"><div><div class="eyebrow muted">ПОСЛЕДНИЕ ВЫСТУПЛЕНИЯ</div><h3>С татами — в историю</h3></div><button class="text-button" data-view="tournaments">Все турниры ↗</button></div><div class="table-wrap" id="recentTable"></div></article>
         </section>
@@ -97,7 +106,7 @@
           <article class="panel"><div class="panel-head"><div><div class="eyebrow muted">ВСЕ РАЗМЕРЫ ЗАЯВКИ</div><h3>Цифры рядом с графиком</h3></div></div><p class="chart-note">Средние и интервалы используют игры с известным перфомансом. Покрытие — доля таких игр среди заявок данного размера. Стандартное отклонение описывает разброс отдельных результатов.</p><div id="rosterTable" class="table-wrap"></div></article>
         </section>
         <section class="view" data-section="authors"><div class="notice" id="authorNotice">Авторы и редакторы — разные роли. Для авторских групп используем только явно указанные в источнике диапазоны вопросов; для редакторов — результаты всего пакета.</div><article class="panel"><div class="panel-head"><div><div class="eyebrow muted">АВТОРСКИЙ ПОЧЕРК</div><h3>Авторские группы по титрам</h3></div><span class="pill" id="authorCoverage"></span></div><p class="chart-note">Статистика вопросов из диапазонов, в чьей авторской группе указан человек. Соавторство не позволяет установить автора отдельного вопроса.</p><div id="authorsChart" class="chart tall" role="img" aria-label="Статистика по авторским группам"></div><div id="authorTable" class="table-wrap"></div></article><article class="panel"><div class="panel-head"><div><div class="eyebrow muted">РЕДАКТОРЫ ПАКЕТОВ</div><h3>Чей стиль подходит команде</h3></div></div><p class="chart-note">Средний перфоманс на турнирах, где человек указан редактором. На графике — 16 самых частых редакторов от 3 турниров. Все редакторы — в таблице.</p><div id="editorsChart" class="chart editors-chart" role="img" aria-label="Статистика редакторов пакетов"></div><div id="editorTable" class="table-wrap"></div></article></section>
-        <section class="view" data-section="insights"><div class="notice">Наблюдения пересчитываются при изменении фильтров. Это описательная статистика: сложность пакета, соперники и состав меняются от игры к игре.</div><div id="insightGrid" class="insight-grid"></div></section>
+        <section class="view" data-section="year-review"><div id="yearReviewRoot"></div></section>
         <section class="view" data-section="method"><article class="panel method-panel"><div class="eyebrow muted">ПРОЗРАЧНОСТЬ ВМЕСТО МАГИИ</div><h3>Откуда цифры и что они означают</h3><div id="methodContent"></div></article></section>
       </div>
       <footer><span>侍 <b>Самурайская самоизоляция</b> · Додзё статистики</span><span id="footerCoverage"></span><button class="text-button" data-view="method">Источники и методика ↗</button></footer>
@@ -116,7 +125,7 @@
   <script src="personal-stats.js"></script>
   <script src="personal-ui.js"></script>
   <script type="application/json" data-view-src="training-data.js" data-view-global="SAMURAI_TRAINING_DATA" data-views="focus training"></script>
-  <script type="application/json" data-view-src="topic-tags-data.js" data-view-global="SAMURAI_TOPICS" data-views="questions training tournament-detail"></script>
+  <script type="application/json" data-view-src="topic-tags-data.js" data-view-global="SAMURAI_TOPICS" data-views="questions training tournament-detail year-review"></script>
   <script src="topic-stats.js"></script>
   <script src="registration-training.js"></script>
   <script src="training-core.js"></script>
@@ -128,6 +137,8 @@
   <script src="focus-core.js"></script>
   <script src="focus-ui.js"></script>
   <script src="mistakes-ui.js"></script>
+  <script src="year-review-core.js"></script>
+  <script src="year-review-ui.js"></script>
   <script src="app.js"></script>
   <script src="recommendations-ui.js"></script>
   <script src="update-ui.js"></script>

@@ -80,11 +80,9 @@ assert.equal(S.summarize([tieWin]).podiums, 1);
 // Empty and maskless datasets are usable by charts without misleading zero rates.
 assert.equal(S.summarize([]).takeRate, null);
 assert.equal(S.summarize([]).avgPercentile, null);
-assert.equal(S.insights([]).length, 1);
 const maskless = S.summarize([{ ...short, mask: null, fieldRates: null }]);
 assert.equal(maskless.knownAnswers, 0);
 assert.equal(maskless.unknownAnswers, 2);
 assert.equal(maskless.takeRate, null);
 assert.equal(maskless.excess, null);
-assert.equal(S.insights([base, short]).every(i => i.title && i.text), true);
 console.log('analytics: all checks passed');

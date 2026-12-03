@@ -269,52 +269,9 @@
     }).sort((a, b) => b.knownAnswers - a.knownAnswers || a.name.localeCompare(b.name, 'ru'));
   }
 
-  function insights(tournaments) {
-    const ts = validGames(tournaments), s = summarize(ts), output = [];
-    const pct = n => (n * 100).toLocaleString('ru-RU', { maximumFractionDigits: 1 }) + '%';
-    const num = n => n.toLocaleString('ru-RU', { maximumFractionDigits: 1 });
-    if (!s.games) return [{ type: 'coverage', title: 'Нет завершённых турниров', text: 'Измените фильтры, чтобы увидеть статистику.', value: 0 }];
-    const best = s.best;
-    if (best) output.push({ type: 'best', title: 'Лучший перфоманс', text: best.name + ': ' + num(best.performance) + ' балла; место ' + num(best.position) + ' из ' + best.fieldSize + '. Показатель относится ко всему выступлению.', value: best.performance, tournamentId: best.id });
-    if (s.performanceGames) output.push({ type: 'performance', title: 'Средний уровень выступлений', text: 'Средний перфоманс — ' + num(s.avgPerformance) + ', медиана — ' + num(s.medianPerformance) + '. Оценка есть для ' + s.performanceGames + ' из ' + s.games + ' игр; каждый турнир имеет одинаковый вес.', value: s.avgPerformance });
-    const rounds = byRound(ts).filter(r => r.games >= Math.max(3, Math.ceil(ts.length / 2)) && r.knownAnswers >= 15);
-    if (rounds.length > 1) {
-      const ranked = rounds.slice().sort((a, b) => b.takeRate - a.takeRate), best = ranked[0], worst = ranked[ranked.length - 1];
-      output.push({ type: 'round', title: 'Ритм по турам', text: best.name + ' — ' + pct(best.takeRate) + ' (игр: ' + best.games + '), ' + worst.name.toLocaleLowerCase('ru') + ' — ' + pct(worst.takeRate) + ' (игр: ' + worst.games + '). Здесь только туры, встречающиеся хотя бы в половине выборки; сложность и составы различаются.', value: best.takeRate - worst.takeRate });
-    }
-    if (s.popularQuestions) output.push({ type: 'opportunity', title: 'Резерв на популярных вопросах', text: s.popularMisses + ' невзятых вопросов из ' + s.popularQuestions + ', которые взяли хотя бы 60% опубликованного поля.', value: s.popularMisses });
-    if (s.rareQuestions) output.push({ type: 'positive', title: 'Редкие взятия', text: s.rareTakes + ' взятий из ' + s.rareQuestions + ' вопросов, которые взяли не более 20% опубликованного поля.', value: s.rareTakes });
-    if (s.longestTakeStreak) output.push({ type: 'streak', title: 'Лучшая серия', text: s.longestTakeStreak + ' взятых вопросов подряд в одном турнире. Неизвестная или снятая отметка прерывает серию.', value: s.longestTakeStreak });
-    const qrows = byQuestion(ts).filter(q => q.games >= 3 && q.knownAnswers >= 10 && q.fieldQuestions >= 10);
-    if (qrows.length) {
-      const q = qrows.slice().sort((a, b) => a.excessPerQuestion - b.excessPerQuestion)[0];
-      output.push({ type: 'question', title: 'Номер с наибольшим отставанием', text: '№' + q.number + ': ' + pct(q.fieldActual / q.fieldQuestions) + ' взятий против ' + pct(q.fieldTakeRate) + ' у поля на ' + q.fieldQuestions + ' сопоставимых вопросах. Позиция вопроса не доказывает причину результата.', value: q.excessPerQuestion, question: q.number });
-    }
-    const authors = byAuthor(ts).filter(a => a.eligible && a.knownAnswers >= 20 && a.fieldQuestions >= 20);
-    if (authors.length > 1) {
-      const a = authors.slice().sort((x, y) => y.excessPerQuestion - x.excessPerQuestion)[0];
-      output.push({ type: 'author', title: 'Удачная авторская группа', text: a.name + ': ' + (a.excess >= 0 ? '+' : '') + num(a.excess) + ' к среднему полю на ' + a.fieldQuestions + ' вопросах из диапазонов в титрах. Это связь с группой авторов, а не доказательство индивидуального авторства.', value: a.excess, authorId: a.id });
-    }
-    const roster = byPlayer(ts).filter(p => p.eligible && p.performanceGames >= 3);
-    if (roster.length > 1) {
-      const p = roster.slice().sort((a, b) => b.avgPerformance - a.avgPerformance)[0];
-      output.push({ type: 'player', title: 'Перфоманс с игроком в составе', text: p.name + ': средний перфоманс команды ' + num(p.avgPerformance) + ' по ' + p.performanceGames + ' играм. Это результат всей команды при участии игрока; его личный вклад и причинный эффект из этих данных не видны.', value: p.avgPerformance, playerId: p.id });
-    }
-    const frequentPair = pairs(ts).filter(p => p.eligible)[0];
-    if (frequentPair) output.push({ type: 'pair', title: 'Самая частая связка в составе', text: frequentPair.name + ': совместных турниров — ' + frequentPair.games + (frequentPair.performanceGames ? ', средний перфоманс команды — ' + num(frequentPair.avgPerformance) + ' по ' + frequentPair.performanceGames + ' играм.' : '.'), value: frequentPair.games, pairId: frequentPair.id });
-    const timeline = trend(ts).filter(t => t.performance !== null);
-    if (timeline.length >= 8) {
-      const midpoint = Math.floor(timeline.length / 2), before = timeline.slice(0, midpoint), after = timeline.slice(midpoint);
-      const oldMedian = median(before.map(t => t.performance)), newMedian = median(after.map(t => t.performance)), change = newMedian - oldMedian;
-      output.push({ type: 'trend', title: 'Динамика перфоманса', text: 'Медианный перфоманс: ' + num(oldMedian) + ' в первых ' + before.length + ' играх и ' + num(newMedian) + ' в последних ' + after.length + '. Изменение ' + (change >= 0 ? '+' : '') + num(change) + ' балла; это описательная динамика, а не оценка причины изменений.', value: change });
-    }
-    if (s.missingPerformanceGames) output.push({ type: 'coverage', title: 'Покрытие перфоманса', text: 'Для ' + s.missingPerformanceGames + ' из ' + s.games + ' игр нет оценки. Они исключены из среднего перфоманса, а не заменены нулём.', value: s.performanceGames / s.games });
-    if (s.knownAnswers < s.totalQuestions) output.push({ type: 'coverage', title: 'Покрытие вопросной статистики', text: 'Известны ответы на ' + s.knownAnswers + ' из ' + s.totalQuestions + ' неснятых вопросов (' + pct(s.masksCoverage.questions || 0) + '). Пропуски не считаются невзятиями.', value: s.masksCoverage.questions });
-    return output;
-  }
 
   return {
-    version: '2.0.0', filter, summarize, byQuestion, byRound, byPlayer, pairs, byEditor, byAuthor, questionDetails, insights, trend, percentile, performance,
+    version: '2.0.0', filter, summarize, byQuestion, byRound, byPlayer, pairs, byEditor, byAuthor, questionDetails, trend, percentile, performance,
     methodology: {
       rates: 'Все доли 0..1; перцентили 0..100. Доли взятий взвешены числом известных ответов 0/1. Неизвестные и снятые вопросы исключены.',
       performance: 'Перфоманс — официальный турнирный балл B (rating.b), выбранный пользователем. Среднее и медиана считаются по турнирам с известным B; каждый турнир имеет одинаковый вес. B=0 и рассчитанный B при inRating=false сохраняются. B учитывает место и силу поля, но не включает trueDL напрямую. Полный балл турнира не приписывается отдельным вопросам, турам и авторским диапазонам.',

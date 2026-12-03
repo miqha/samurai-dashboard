@@ -45,10 +45,6 @@ assert.equal(S.byQuestion([credited])[0].avgPerformance,null);
 const roster = R.summarize(games,{performance:S.performance});
 assert.equal(roster.groups.find(g=>g.size===2).count,3);
 assert.ok(Math.abs(roster.groups.find(g=>g.size===2).mean-summary.avgPerformance)<1e-10);
-const messages = S.insights(games);
-assert.equal(messages.find(i=>i.type==='best').tournamentId,2);
-assert.equal(messages.some(i=>i.title==='Выше среднего поля'||i.title==='Ниже среднего поля'),false);
-assert.ok(messages.every(i=>!String(i.text).includes('NaN')));
 
 // Cross-check the real derived snapshot against the independent cached source
 // records. This verifies the adapter as well as the aggregate and does not
