@@ -200,7 +200,7 @@ def build_pages(root=ROOT, output="_site", repository=None, published_at=None):
     configuration["version"] = digest.hexdigest()
     html = _version_assets(html, configuration["version"], {
         name: "sha256-" + b64encode(hashlib.sha256(payload).digest()).decode("ascii")
-        for name, payload in content if name in ("training-data.js", "topic-tags-data.js")
+        for name, payload in content if name in ("training-data.js", "topic-tags-data.js", "year-review-role-art.js")
     })
     manifest = {**configuration, "publishedAt": _timestamp(published_at or datetime.now(timezone.utc).isoformat()),
                 "buildTool": BUILD_TOOL}

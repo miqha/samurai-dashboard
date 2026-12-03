@@ -54,6 +54,14 @@
     return { date, start, end: start + DAY };
   }
 
+  function moscowPlayTime(day, value, now) {
+    const hasTime = value !== undefined && value !== null && value !== '';
+    const match = day && typeof value === 'string' && /^([01]\d|2[0-3]):([0-5]\d)$/.exec(value);
+    const playAt = match ? day.start + (Number(match[1]) * 60 + Number(match[2])) * 60000 : null;
+    return { playTime: match ? value : null, playAt,
+      playTimePast: playAt !== null && playAt < now, playTimeInvalid: hasTime && !match };
+  }
+
   function answers(tournament) {
     const canceled = new Set((tournament.canceledQuestions || []).filter(value => value !== null && value !== undefined).map(value => Number(typeof value === 'object' ? value.questionNumber || value.number : value)));
     const mask = typeof tournament.mask === 'string' ? tournament.mask : '';
@@ -96,6 +104,9 @@
       archived: tournament.archive === true,
       venueRequired: true, remoteFormat: REMOTE_TYPES.has(typeId(tournament)) };
   }
+
+  const hasOpenRegistration = window => window.registrationDeadlineKnown && !window.registrationClosed;
+  const canList = row => hasOpenRegistration(row.availability) && !row.availability.archived;
 
   function trainingRows(history, difficulty, kind) {
     const index = indexDifficulty(difficulty);
@@ -233,6 +244,7 @@
     if (!Number.isFinite(now)) throw new TypeError('rank: invalid current time');
     if (targetMin >= targetMax) throw new RangeError('rank: targetMin must be below targetMax');
     const playDay = moscowDay(options.playDate, now);
+    const { playTime, playAt, playTimePast, playTimeInvalid } = moscowPlayTime(playDay, options.playTime, now);
     const model = options.model || buildModel(history, difficulty), index = indexDifficulty(difficulty);
     const historical = new Map(asArray(history).map(row => [String(row.id), row]));
     // Fresh team registrations may be newer than the performance snapshot. An
@@ -258,8 +270,8 @@
       const center = (targetMin + targetMax) / 2;
       const fitScore = p === null ? null : clamp(1 - Math.abs(p - center) / Math.max(center, 1 - center));
       const foreignLanguage = knownForeignLanguage(data);
-      const eligible = window.remoteFormat && !played && !planned && !foreignLanguage && window.status === 'active' && !window.registrationClosed && !window.archived && !window.downloadClosed && !duplicate.confirmedDuplicate && !duplicate.possibleDuplicate && !overlap.knownIntersection;
-      const recommendation = played ? 'Уже сыгран' : planned ? 'Есть в истории или заявках команды; опубликованного результата в снимке нет' : overlap.knownIntersection ? 'Есть пересечения вопросов с турниром из истории или заявок команды' : duplicate.confirmedDuplicate ? 'Пакет уже связан с турниром из истории команды' : duplicate.possibleDuplicate ? 'Возможно, этот пакет уже есть в истории команды' : window.status === 'cancelled' ? 'Отменён' : window.archived ? 'Турнир в архиве; доступ нужно уточнить' : window.registrationClosed ? 'Приём заявок завершён' : window.downloadClosed ? 'Срок получения пакета завершён' : window.status === 'upcoming' ? 'Откроется позже' : !window.remoteFormat ? 'Очный турнир: нужны место и регистрация' : classified.label;
+      const eligible = window.remoteFormat && !played && !planned && !foreignLanguage && window.status === 'active' && hasOpenRegistration(window) && !window.archived && !window.downloadClosed && !duplicate.confirmedDuplicate && !duplicate.possibleDuplicate && !overlap.knownIntersection;
+      const recommendation = played ? 'Уже сыгран' : planned ? 'Есть в истории или заявках команды; опубликованного результата в снимке нет' : overlap.knownIntersection ? 'Есть пересечения вопросов с турниром из истории или заявок команды' : duplicate.confirmedDuplicate ? 'Пакет уже связан с турниром из истории команды' : duplicate.possibleDuplicate ? 'Возможно, этот пакет уже есть в истории команды' : window.status === 'cancelled' ? 'Отменён' : window.archived ? 'Турнир в архиве; доступ нужно уточнить' : window.registrationClosed ? 'Приём заявок завершён' : !window.registrationDeadlineKnown ? 'Срок заявок не указан' : window.downloadClosed ? 'Срок получения пакета завершён' : window.status === 'upcoming' ? 'Откроется позже' : !window.remoteFormat ? 'Очный турнир: нужны место и регистрация' : classified.label;
       return { ...data, availability: window, played, planned, foreignLanguage, ...duplicate, ...overlap,
         remotePlayable: window.remoteFormat, eligible,
         difficulty: { value, kind, label: kind === 'trueDL' ? 'Фактический trueDL' : kind === 'difficultyForecast' ? 'Прогноз редактора' : 'Сложность не указана' },
@@ -269,24 +281,26 @@
     });
     const sort = (a, b) => (Number(b.fit === 'balanced') - Number(a.fit === 'balanced')) || (b.score - a.score) || ((timestamp(a.dateEnd) || Infinity) - (timestamp(b.dateEnd) || Infinity)) || String(a.id).localeCompare(String(b.id));
     const notOwned = row => !row.played && !row.planned && !row.confirmedDuplicate && !row.knownIntersection && !row.foreignLanguage && row.availability.status !== 'cancelled';
-    const active = all.filter(row => notOwned(row) && row.remotePlayable && row.availability.status === 'active').sort(sort);
+    const activeWindows = all.filter(row => notOwned(row) && row.remotePlayable && row.availability.status === 'active');
+    const active = activeWindows.filter(canList).sort(sort);
     const suggested = active.filter(row => row.eligible && row.fit === 'balanced');
-    const upcoming = all.filter(row => notOwned(row) && row.remotePlayable && row.availability.status === 'upcoming').sort(sort);
-    const onDate = playDay ? [...active, ...upcoming].filter(row => {
-      const { opensAt, closesAt, archived, registrationClosed } = row.availability;
-      return !archived && !registrationClosed && timestamp(opensAt) < playDay.end
-        && timestamp(closesAt) > Math.max(playDay.start, now);
+    const upcoming = all.filter(row => notOwned(row) && canList(row) && row.remotePlayable && row.availability.status === 'upcoming').sort(sort);
+    const onDate = playDay && !playTimePast && !playTimeInvalid ? [...active, ...upcoming].filter(row => {
+      const opensAt = timestamp(row.availability.opensAt), closesAt = timestamp(row.availability.closesAt);
+      return playAt === null
+        ? opensAt < playDay.end && closesAt > Math.max(playDay.start, now)
+        : opensAt <= playAt && playAt < closesAt;
     }).sort(sort) : [];
-    const offline = all.filter(row => notOwned(row) && !row.remotePlayable && typeId(row) === 2 && ['active', 'upcoming'].includes(row.availability.status)).sort(sort);
-    const planned = all.filter(row => row.planned && ['active', 'upcoming'].includes(row.availability.status)).sort(sort);
+    const offline = all.filter(row => notOwned(row) && canList(row) && !row.remotePlayable && typeId(row) === 2 && ['active', 'upcoming'].includes(row.availability.status)).sort(sort);
+    const planned = all.filter(row => row.planned && canList(row) && ['active', 'upcoming'].includes(row.availability.status)).sort(sort);
     const duplicates = all.filter(row => !row.played && !row.planned && row.confirmedDuplicate);
     const intersections = all.filter(row => !row.played && !row.planned && row.knownIntersection);
-    const excluded = all.filter(row => row.played || row.confirmedDuplicate || row.knownIntersection || row.foreignLanguage || ['expired', 'cancelled', 'unknown'].includes(row.availability.status));
+    const excluded = all.filter(row => row.played || row.confirmedDuplicate || row.knownIntersection || row.foreignLanguage || !canList(row) || ['expired', 'cancelled', 'unknown'].includes(row.availability.status));
     return { model, now: new Date(now).toISOString(), targetMin, targetMax,
-      items: [...active, ...upcoming], all, active, suggested, upcoming, playDay, onDate, offline, planned, duplicates, intersections,
+      items: [...active, ...upcoming], all, active, suggested, upcoming, playDay, playTime, playAt, playTimePast, playTimeInvalid, onDate, offline, planned, duplicates, intersections,
       availableWindow: active, unrated: active.filter(row => row.fit === 'unrated'), excluded,
       summary: { total: all.length, active: active.length, suggested: suggested.length, upcoming: upcoming.length,
-        offline: offline.length, planned: planned.length, registrationClosed: active.filter(row => row.availability.registrationClosed).length,
+        offline: offline.length, planned: planned.length, registrationClosed: activeWindows.filter(row => row.availability.registrationClosed).length,
         trueDL: active.filter(row => row.difficulty.kind === 'trueDL').length,
         forecast: active.filter(row => row.difficulty.kind === 'difficultyForecast').length,
         confirmedDuplicates: duplicates.length, possibleDuplicates: active.filter(row => row.possibleDuplicate).length,

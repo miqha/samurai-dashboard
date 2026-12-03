@@ -5,7 +5,7 @@ const path = require('node:path');
 const R = require('../recommendations-core.js');
 const near = (a, b, eps = 1e-8) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
 const now = '2026-11-07T12:00:00Z';
-const active = { id: 100, name: 'Открытый', type: { id: 3, name: 'Синхрон' }, dateStart: '2026-11-07T15:00:00+03:00', dateEnd: '2026-11-08T15:00:00+03:00', questionQty: { 1: 12, 2: 12, 3: 12 }, trueDL: 4 };
+const active = { id: 100, name: 'Открытый', type: { id: 3, name: 'Синхрон' }, dateStart: '2026-11-07T15:00:00+03:00', dateEnd: '2026-11-08T15:00:00+03:00', dateRequestsAllowedTo: '2026-11-10T00:00:00Z', questionQty: { 1: 12, 2: 12, 3: 12 }, trueDL: 4 };
 
 // Start is inclusive, end exclusive, offset is respected exactly.
 assert.equal(R.availability(active, now).status, 'active');
@@ -56,7 +56,7 @@ assert.equal(forecastModel.models.trueDL.ready, false);
 assert.equal(forecastModel.models.difficultyForecast.ready, true);
 assert.equal(R.classify(4, forecastModel).predictedTakeRate, null);
 
-const catalog = { complete: true, fetchedAt: now, tournaments: [
+const catalog = { complete: true, fetchedAt: now, teamTournamentIds: [114], tournaments: [
   active,
   { ...active, id: 101, name: 'Неизвестная сложность', trueDL: null },
   { ...active, id: 102, name: 'Только прогноз', trueDL: null, difficultyForecast: 4 },
@@ -69,24 +69,30 @@ const catalog = { complete: true, fetchedAt: now, tournaments: [
   { ...active, id: 109, name: 'Иностранный', languages: ['en'] },
   { ...active, id: 110, name: 'Уже сыгран' },
   { ...active, id: 111, name: 'Есть в регистрации' },
-  { ...active, id: 111, name: 'Дубликат' }
+  { ...active, id: 111, name: 'Дубликат' },
+  { ...active, id: 112, name: 'Срок заявок неизвестен', dateRequestsAllowedTo: null },
+  { ...active, id: 113, name: 'Будущий без новых заявок', dateStart: '2026-11-08T00:00:00Z', dateRequestsAllowedTo: now },
+  { ...active, id: 114, name: 'Заявлен, приём заявок завершён', dateRequestsAllowedTo: now },
+  { ...active, id: 115, name: 'Очный без новых заявок', type: 2, dateRequestsAllowedTo: now }
 ] };
 const own = [...history,
   { ...active, id: 110, included: true, resultsAvailable: true, score: 0, mask: '0'.repeat(36) },
   { ...active, id: 111, included: false, exclusionReason: 'unpublished', resultsAvailable: true, score: null, mask: '' }
 ];
 const ranked = R.rank(catalog, own, null, { now });
-assert.deepEqual(ranked.active.map(row => row.id).sort(), [100, 101, 102, 104, 105, 106]);
+assert.deepEqual(ranked.active.map(row => row.id).sort(), [100, 101, 102, 104, 105]);
 assert.equal(ranked.active.some(row => row.id === 110 || row.id === 111), false);
 assert.equal(ranked.planned.length, 1);
 assert.equal(ranked.planned[0].id, 111);
-assert.equal(ranked.offline[0].id, 103);
-assert.equal(ranked.upcoming[0].id, 107);
+assert.deepEqual(ranked.offline.map(row => row.id), [103]);
+assert.deepEqual(ranked.upcoming.map(row => row.id), [107]);
 assert.equal(ranked.suggested.some(row => row.id === 106), false);
 assert.equal(ranked.active.find(row => row.id === 101).predictedTakeRate, null);
 assert.equal(ranked.active.find(row => row.id === 102).difficulty.kind, 'difficultyForecast');
 assert.equal(ranked.active.find(row => row.id === 100).difficulty.kind, 'trueDL');
-assert.equal(ranked.active.find(row => row.id === 106).eligible, false);
+assert.equal(ranked.all.find(row => row.id === 106).eligible, false);
+assert.equal(ranked.all.find(row => row.id === 112).availability.registrationDeadlineKnown, false);
+assert.ok([106, 112, 113, 114, 115].every(id => ranked.excluded.some(row => row.id === id)));
 assert.equal(ranked.summary.registrationClosed, 1);
 assert.equal(ranked.summary.catalogComplete, true);
 assert.throws(() => R.rank(catalog, history, null, { now: 'bad date' }), TypeError);
@@ -100,8 +106,9 @@ assert.equal(futurePlanned.upcoming.length, 0);
 // Metadata links preserve multiple packets; the same pack is never duplicated.
 assert.deepEqual(R.gotQuestionsUrls([6995, 6995, { id: 20 }, null, 'bad', true, { id: true }]), ['https://gotquestions.online/pack/6995', 'https://gotquestions.online/pack/20']);
 const archived = R.rank({ tournaments: [{ ...active, archive: true }] }, history, null, { now });
-assert.equal(archived.active[0].availability.archived, true);
-assert.equal(archived.active[0].eligible, false);
+assert.equal(archived.all[0].availability.archived, true);
+assert.equal(archived.all[0].eligible, false);
+assert.equal(archived.active.length, 0);
 assert.equal(archived.suggested.length, 0);
 const downloadClosed = R.rank({ tournaments: [{ ...active, dateDownloadQuestionsTo: now }] }, history, null, { now });
 assert.equal(downloadClosed.active[0].availability.downloadClosed, true);
@@ -165,6 +172,8 @@ const dateHistory = [...own, duplicateHistory.at(-1)];
 const dateOptions = { now, intersections: { tournaments: [{ id: 13452, relatedIds: [230] }] } };
 const dateResult = R.rank(dateCatalog, dateHistory, null, { ...dateOptions, playDate });
 assert.deepEqual(dateResult.playDay, { date: playDate, start: Date.parse('2026-11-08T21:00:00Z'), end: Date.parse('2026-11-09T21:00:00Z') });
+assert.equal(dateResult.playTime, null);
+assert.equal(dateResult.playAt, null);
 assert.deepEqual(dateResult.onDate.map(row => row.id), [221, 231, 220]);
 assert.equal(dateResult.onDate[0].availability.registrationClosed, false);
 assert.equal(dateResult.onDate[1].possibleDuplicate, true);
@@ -177,6 +186,34 @@ for (const invalidDate of [undefined, '2026-11-06', '2026-11-31', '2026-11-09T00
   assert.equal(result.playDay, null);
   assert.deepEqual(result.onDate, []);
 }
+
+const chooseTime = (playTime, timeNow = now) => R.rank(dateCatalog, dateHistory, null, { ...dateOptions, playDate, playTime, now: timeNow, model });
+assert.deepEqual(chooseTime('00:59').onDate, []);
+const opening = chooseTime('01:00');
+assert.deepEqual(opening.playDay, dateResult.playDay);
+assert.equal(opening.playTime, '01:00');
+assert.equal(opening.playAt, Date.parse('2026-11-08T22:00:00Z'));
+assert.equal(opening.playTimePast, false);
+assert.equal(opening.playTimeInvalid, false);
+assert.deepEqual(opening.onDate.map(row => row.id), [221, 231, 220]);
+assert.deepEqual(chooseTime('17:59').onDate.map(row => row.id), [221, 231, 220]);
+assert.deepEqual(chooseTime('18:00').onDate, []);
+assert.deepEqual(chooseTime('12:00', '2026-11-08T18:00:00Z').onDate.map(row => row.id), [231, 220]);
+assert.deepEqual(chooseTime('01:00', '2026-11-08T22:00:00Z').onDate.map(row => row.id), [231, 220]);
+const pastTime = chooseTime('01:00', '2026-11-08T22:00:01Z');
+assert.deepEqual(pastTime.playDay, dateResult.playDay);
+assert.equal(pastTime.playTimePast, true);
+assert.deepEqual(pastTime.onDate, []);
+assert.deepEqual(chooseTime('').onDate.map(row => row.id), [221, 231, 220]);
+for (const invalidTime of ['1:00', '24:00', '10:60', '12:00:00', 1200]) {
+  const result = chooseTime(invalidTime);
+  assert.equal(result.playTime, null);
+  assert.equal(result.playTimeInvalid, true);
+  assert.deepEqual(result.onDate, []);
+}
+const timeWithoutDate = R.rank(dateCatalog, dateHistory, null, { ...dateOptions, playTime: '01:00', model });
+assert.equal(timeWithoutDate.playTimeInvalid, true);
+assert.deepEqual(timeWithoutDate.onDate, []);
 
 // It is already the 9th in Moscow while still the 8th in UTC. An expired
 // window on the current Moscow day is out, and a later opening is in.

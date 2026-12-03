@@ -79,8 +79,8 @@
 .year-review-hero p:last-child { color: #f4e4cc; margin: 0; font-size: 15px; line-height: 1.55; }
 .year-role {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(145px, 30%);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(145px, 40%);
+  gap: clamp(14px, 3vw, 35px);
   align-items: center;
   margin-bottom: 18px;
   border-radius: 12px;
@@ -91,8 +91,34 @@
 }
 .year-role[data-role="ronin"], .year-role[data-role="small-roster"] { background: radial-gradient(ellipse at 95% 40%, #a72934, transparent 63%), #2b1639; }
 .year-role-data { color: #f6e8fe; font-size: 15px; line-height: 1.6; margin: 0; max-width: 65ch; }
-.year-role-vis { min-width: 0; --year-muted: #f6e8fe; }
-.year-role-vis .year-graphic--spark { height: 85px; }
+.year-role-art {
+  position: relative;
+  width: 100%;
+  max-width: 510px;
+  aspect-ratio: 3 / 2;
+  overflow: hidden;
+  border: 1px solid #fff4d54d;
+  border-radius: 8px;
+  background-color: #241e39;
+  box-shadow: 0 12px 25px #0c081b7d;
+}
+.year-role-art::before {
+  content: '';
+  position: absolute;
+  inset: -1%;
+  background-image: var(--year-role-atlas);
+  background-size: 300% 300%;
+  background-position: var(--year-role-position, 100% 100%);
+  background-repeat: no-repeat;
+}
+.year-role[data-role="small-roster"] { --year-role-position: 0% 0%; }
+.year-role[data-role="rhythm"], .year-role[data-role="calendar"] { --year-role-position: 50% 0%; }
+.year-role[data-role="high-bar"] { --year-role-position: 100% 0%; }
+.year-role[data-role="progress"] { --year-role-position: 0% 50%; }
+.year-role[data-role="connections"] { --year-role-position: 50% 50%; }
+.year-role[data-role="steady"], .year-role[data-role="formats"] { --year-role-position: 100% 50%; }
+.year-role[data-role="long-format"], .year-role[data-role="routes"] { --year-role-position: 0% 100%; }
+.year-role[data-role="autumn"] { --year-role-position: 50% 100%; }
 .year-role-link { color: #ffe4a0; text-align: left; text-decoration: underline; text-underline-offset: .22em; padding: 9px 0; font-size: 13px; }
 .year-role-link:hover { color: #fff7e7; }
 .year-figures, .year-highlights, .year-grid, .year-facts { display: grid; gap: 14px; margin-bottom: 18px; }

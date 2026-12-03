@@ -250,21 +250,6 @@
       `<div class="year-grid">${difficultyPanel(team.difficultyBands)}${performancePanel(team)}</div>` +
       panel('Как менялся балл B', chartNode('yearTrendChart', 'Турнирный балл B от игры к игре', 'year-chart-trend'), 'Нажмите точку, чтобы открыть соответствующий турнир.', 'year-panel-wide');
   }
-  function roleGraphic(player, team, sizes) {
-    const role = player.role;
-    if (role.id === 'ronin' || role.id === 'small-roster') {
-      const groups = sizes.filter(row => role.id === 'ronin' ? row.size === 1 : row.size >= 2 && row.size <= 3);
-      const graphic = G.comparison(groups.map(row => row.games), {label: 'Игры в заявках малого размера', names: groups.map(row => row.name), color: 'gold'});
-      return graphic + sliceButton(`${gameCount(role.value)} в таких составах ↗`, role.label, role.tournamentIds, 'year-role-link');
-    }
-    if (role.metric === 'recentChange') return G.comparison([player.splits.change.previous.avgPerformance, player.splits.change.recent.avgPerformance], {label: 'Последние десять оценённых игр', names: ['Предыдущие 5', 'Последние 5'], unit: ' B', color: 'gold'});
-    if (role.metric === 'avgPerformance' || role.metric === 'performanceSd') return G.spark(player.timeline.map(game => game.performance), {label: 'Турнирные баллы B', unit: ' B', color: 'gold'});
-    if (role.metric === 'teammates') return G.comparison(player.teammates.slice(0, 3).map(row => row.games), {label: 'Игры с частыми партнёрами', names: player.teammates.slice(0, 3).map(row => row.name), color: 'gold'});
-    if (role.metric === 'games') return G.meter(player.games, team.summary.games, {label: 'Доля игр сезона', color: 'gold'});
-    if (role.metric === 'longGames') return G.meter(role.value, player.games, {label: 'Игры на пакетах от 60 вопросов', color: 'gold'});
-    if (role.metric === 'autumnGames') return G.meter(role.value, player.games, {label: 'Игры с сентября по ноябрь', color: 'gold'});
-    return G.spark(player.months.map(row => row.games), {label: 'Календарь игр', zero: true, color: 'gold'});
-  }
   function factGraphic(fact, player) {
     const {rounds, quarterChange, relativeRuns, change} = player.splits;
     if (fact.id === 'months') return G.spark(player.months.map(month => month.games), {label: 'Число игр с января по декабрь', zero: true});
@@ -279,8 +264,9 @@
   }
   function displayPlayer(data, player, sizes) {
     const topics = playerTopics(player), role = player.role;
-    const roleAction = ['ronin', 'small-roster'].includes(role.id) ? '' : sliceButton('Турниры этой роли ↗', role.label, role.tournamentIds, 'year-role-link');
-    const roleCard = `<article class="year-role" data-role="${escape(role.id)}"><div><p class="year-kicker">${escape(player.name)} · Роль сезона</p><h3>${escape(role.label)}</h3><p class="year-role-data">${escape(role.evidence)}</p></div><div class="year-role-vis">${roleGraphic(player, data.team, sizes) || G.icons('chart', {color: 'gold'})}${roleAction}</div></article>`;
+    const roleLink = ['ronin', 'small-roster'].includes(role.id) ? `${gameCount(role.value)} в таких составах ↗` : 'Турниры этой роли ↗';
+    const roleAction = sliceButton(roleLink, role.label, role.tournamentIds, 'year-role-link');
+    const roleCard = `<article class="year-role" data-role="${escape(role.id)}"><div><p class="year-kicker">${escape(player.name)} · Роль сезона</p><h3>${escape(role.label)}</h3><p class="year-role-data">${escape(role.evidence)}</p>${roleAction}</div><div class="year-role-art" aria-hidden="true"></div></article>`;
     const figures = `<div class="year-figures">${metric('Игры за команду', count(player.games), `${percent(player.games / data.team.summary.games)} выступлений команды`, G.meter(player.games, data.team.summary.games))}${metric('Средний балл B', number(player.avgPerformance), gameCount(player.performanceGames) + ' с оценкой', G.spark(player.timeline.map(game => game.performance), {label: 'Баллы по турнирам с вами', unit: ' B', color: 'gold'}))}${metric('Разных партнёров', count(player.diversity.teammates), `${count(player.diversity.lineups)} разных составов`, G.meter(player.diversity.teammates, data.team.diversity.players - 1, {label: 'Доля встречавшихся партнёров', color: 'rose'}))}${metric('Взято командой', count(player.summary.takes), `${percent(player.summary.takeRate)} известных ответов`, G.meter(player.summary.takes, player.summary.knownAnswers, {color: 'mint'}))}</div>`;
     const observations = player.facts.filter(fact => !['best', 'teammates', 'lineups'].includes(fact.id));
     const change = player.splits.change;
@@ -435,6 +421,9 @@
     if (!core || !G || !Array.isArray(input)) { mount.innerHTML = empty('Данные для годовых итогов недоступны.'); return; }
     if (memo?.input !== input || memo?.tags !== tags) memo = {input, tags, data: core.build(input, tags, {year: YEAR, minPlayerGames: MIN_GAMES})};
     const data = memo.data;
+    if (window.SAMURAI_ROLE_ART && !mount.style.getPropertyValue('--year-role-atlas')) {
+      mount.style.setProperty('--year-role-atlas', `url("${window.SAMURAI_ROLE_ART}")`);
+    }
     if (!$('yearReviewPlayer') || mount.dataset.yearReviewPlayers !== data.players.map(p => p.id).join(',')) {
       mount.innerHTML = selection(data);
       mount.dataset.yearReviewPlayers = data.players.map(p => p.id).join(',');

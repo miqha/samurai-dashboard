@@ -9,7 +9,11 @@ const topics = require('../data/topic-tags.json');
 const repo = path.resolve(__dirname, '..');
 const elements = new Map(), charts = new Map();
 const element = id => {
-  if (!elements.has(id)) elements.set(id, {id, dataset: {}, innerHTML: '', textContent: '', value: '', focus() {}, scrollIntoView() {}});
+  if (!elements.has(id)) {
+    const properties = new Map();
+    const style = {getPropertyValue: name => properties.get(name), setProperty: (name, value) => properties.set(name, value)};
+    elements.set(id, {id, dataset: {}, style, innerHTML: '', textContent: '', value: '', focus() {}, scrollIntoView() {}});
+  }
   return elements.get(id);
 };
 const window = {SamuraiYearReview: review, SAMURAI_DATA: history, SAMURAI_TOPICS: topics, addEventListener() {}, echarts: {
@@ -20,7 +24,7 @@ const window = {SamuraiYearReview: review, SAMURAI_DATA: history, SAMURAI_TOPICS
   }
 }};
 const context = vm.createContext({window, document: {getElementById: element}});
-for (const name of ['year-review-graphics.js', 'year-review-ui.js']) vm.runInContext(fs.readFileSync(path.join(repo, name), 'utf8'), context, {filename: name});
+for (const name of ['year-review-role-art.js', 'year-review-graphics.js', 'year-review-ui.js']) vm.runInContext(fs.readFileSync(path.join(repo, name), 'utf8'), context, {filename: name});
 window.SamuraiYearReviewView.render();
 
 const data = review.build(history.tournaments, topics);
@@ -33,6 +37,16 @@ const evenRoster = player.timeline.filter(game => game.rosterSize === 3);
 choose(player.id);
 assert.deepEqual(archiveIds(), ids(player.timeline));
 assert.ok(evenRoster.length > 0);
+const roleArt = element('yearReviewRoot').style.getPropertyValue('--year-role-atlas');
+assert.ok(roleArt.startsWith('url("data:image/jpeg;base64,'));
+const role = element('yearReviewContent').innerHTML.match(/<article class="year-role"[^>]*>.*?<\/article>/s)[0];
+assert.match(role, /class="year-role-art"/);
+assert.doesNotMatch(role, /year-graphic|Это опубликованный список участников/);
+const roleSlice = role.match(/class="year-role-link" data-year-slice="(\d+)"/);
+assert.ok(roleSlice);
+element('yearReviewContent').onclick({target: {closest() { return {dataset: {yearSlice: roleSlice[1]}}; }}});
+assert.deepEqual(archiveIds(), player.role.tournamentIds.map(String).sort());
+element('yearClearSlice').onclick();
 const label = `3 игрока, ${evenRoster.length === 2 ? '2 игры' : new Intl.NumberFormat('ru-RU').format(evenRoster.length) + ' игр'}. Показать турниры`;
 const button = [...element('yearReviewContent').innerHTML.matchAll(/class="year-chart-key" data-year-slice="(\d+)" aria-label="([^"]+)"/g)].find(match => match[2].startsWith('3 игрока,'));
 assert.ok(button);

@@ -36,9 +36,11 @@
 .planner-modes button{border-radius:4px;padding:8px 13px;font-size:11px;line-height:1.35;color:#7b876c;white-space:nowrap}
 .planner-modes button:hover{background:#f7f8ef;color:#4f6342}
 .planner-modes button.active{background:#354b31;color:#fffdf0;box-shadow:0 2px 4px #26331f15}
-.planner-date-controls{display:flex;align-items:center;flex-wrap:wrap;gap:8px;max-width:100%}
-.planner-date-controls label{font-size:.875rem;line-height:1.35;color:#53634a}
+.planner-date-controls{display:flex;align-items:flex-end;flex-wrap:wrap;gap:8px;max-width:100%}
+.planner-date-controls label{display:grid;gap:4px;font-size:.875rem;line-height:1.35;color:#53634a}
 .planner-date-controls input{min-height:40px;width:10rem;max-width:100%;padding:6px 9px;border:1px solid #dce2d0;border-radius:5px;background:#fffef8;color:#425039;font-size:.875rem}
+.planner-date-controls input[type="time"]{width:8rem}
+.planner-date-controls input[aria-invalid="true"]{border-color:var(--red)}
 .planner-date-controls button{min-height:40px;padding:6px 9px;border-radius:5px;color:#405b37;font-size:.875rem;text-decoration:underline;text-underline-offset:2px}
 .planner-date-controls button:hover{background:#e9ecdf}
 .planner-date-note{margin:-6px 0 12px;color:#53634a;font-size:.875rem;line-height:1.5}

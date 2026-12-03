@@ -22,7 +22,6 @@
   --year-graphic-bright: #80e2c8;
   --year-graphic-soft: #bee6dc;
 }
-.year-role .year-graphic,
 .year-review-hero .year-graphic {
   --year-graphic-ink: var(--year-graphic-bright);
   --year-graphic-track: #ffffff31;
@@ -184,7 +183,6 @@
   letter-spacing: -.08em;
   line-height: 1;
 }
-.year-role .year-graphic-icon-disc,
 .year-review-hero .year-graphic-icon-disc { background: #201642; }
 
 @media (max-width: 620px) {

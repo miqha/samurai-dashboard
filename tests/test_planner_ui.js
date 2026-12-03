@@ -43,6 +43,7 @@ class Element {
   addEventListener(type, callback) { if (!this.listeners.has(type)) this.listeners.set(type, []); this.listeners.get(type).push(callback); }
   emit(type, event = {}) { for (const callback of this.listeners.get(type) || []) callback({ target: this, ...event }); }
   setAttribute(name, value) { this.attributes[name] = value; }
+  focus() { this.focused = true; }
   closest(selector) { return selector === '[data-play-mode]' && this.dataset.playMode ? this : null; }
 }
 
@@ -128,8 +129,7 @@ function noNaN(harness) {
   offline.mode('open');
   assert.match(offline.$('plannerCards').innerHTML, /Без сложности/);
   assert.match(offline.$('plannerCards').innerHTML, /Возможен повтор/);
-  assert.match(offline.$('plannerCards').innerHTML, /Заявки закрыты/);
-  assert.doesNotMatch(offline.$('plannerCards').innerHTML, /Только очный/);
+  assert.doesNotMatch(offline.$('plannerCards').innerHTML, /Только очный|Заявки закончились/);
   await offline.advance(120100);
   assert.equal(offline.planner.lastRank.active.some(row => row.id === 100), false);
   assert.equal(offline.planner.lastRank.active.some(row => row.id === 101), true);
@@ -173,7 +173,15 @@ function noNaN(harness) {
   // previous UTC date and a window must actually overlap the chosen day.
   const dateView = harness({ dateFixtures: true });
   dateView.mode('planned');
-  dateView.field('plannerDate', '2026-11-10');
+  dateView.field('plannerDate', '10.11.202', 'input');
+  await dateView.advance(60000);
+  assert.equal(dateView.$('plannerDate').value, '10.11.202', 'A clock render preserves a partially entered year');
+  assert.match(dateView.$('plannerCards').innerHTML, /Свежая заявка/);
+  dateView.field('plannerDate', '10.11.2026', 'input');
+  let dateKeyHandled = false;
+  dateView.$('plannerDate').emit('keydown', { key: 'Enter', preventDefault() { dateKeyHandled = true; } });
+  assert.equal(dateKeyHandled, true);
+  assert.equal(dateView.$('plannerDatePicker').value, '2026-11-10');
   assert.match(dateView.$('plannerCards').innerHTML, /Длинное окно с ранней регистрацией/);
   assert.match(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
   assert.match(dateView.$('plannerCards').innerHTML, /00:30–01:30/);
@@ -184,28 +192,74 @@ function noNaN(harness) {
   assert.deepEqual(await csvIds(dateView.exportsCreated[0]), [410, 411]);
   assert.equal(dateView.anchorsCreated[0].download, 'samurai-play-date-2026-11-10.csv');
 
-  dateView.field('plannerFormat', '8');
+  dateView.field('plannerTime', '00:30');
+  assert.match(dateView.$('plannerResultCount').textContent, /10.11.2026 в 00:30: 2\b/);
+  dateView.field('plannerSearch', 'Ночное открытие', 'input');
+  assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Подайте заявку заранее/);
+  dateView.field('plannerTime', '01:15');
+  assert.match(dateView.$('plannerCards').innerHTML, /Подайте заявку заранее/);
+  dateView.field('plannerSearch', '', 'input');
+  dateView.field('plannerTime', '01:30');
   assert.match(dateView.$('plannerCards').innerHTML, /Длинное окно с ранней регистрацией/);
   assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
   dateView.planner.exportCsv();
   assert.deepEqual(await csvIds(dateView.exportsCreated[1]), [410]);
+  assert.equal(dateView.anchorsCreated[1].download, 'samurai-play-date-2026-11-10-0130.csv');
+  dateView.field('plannerTime', '24:00');
+  assert.match(dateView.$('plannerDateNote').textContent, /Введите время по Москве/);
+  assert.equal(dateView.$('plannerCards').innerHTML, '');
+  dateView.field('plannerTime', '');
+  assert.match(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
+
+  dateView.field('plannerFormat', '8');
+  assert.match(dateView.$('plannerCards').innerHTML, /Длинное окно с ранней регистрацией/);
+  assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
+  dateView.planner.exportCsv();
+  assert.deepEqual(await csvIds(dateView.exportsCreated[2]), [410]);
   dateView.field('plannerFormat', 'all');
+  dateView.field('plannerTime', '00:30');
   dateView.$('plannerDateClear').emit('click');
   assert.equal(dateView.$('plannerDate').value, '');
+  assert.equal(dateView.$('plannerTime').value, '');
   assert.equal(dateView.$('plannerDateClear').hidden, true);
   assert.match(dateView.$('plannerCards').innerHTML, /Свежая заявка/);
 
-  dateView.field('plannerDate', '2026-11-10');
+  const nativePicker = dateView.$('plannerDatePicker');
+  dateView.$('plannerCalendarToggle').emit('click');
+  assert.equal(nativePicker.hidden, false);
+  assert.equal(nativePicker.focused, true);
+  dateView.field('plannerDatePicker', '2026-11-10');
+  assert.equal(dateView.$('plannerDate').value, '10.11.2026');
+  assert.equal(nativePicker.hidden, true);
+  dateView.field('plannerTime', '00:30');
   dateView.mode('upcoming');
   assert.equal(dateView.$('plannerDate').value, '');
+  assert.equal(dateView.$('plannerTime').value, '');
   assert.match(dateView.$('plannerCards').innerHTML, /Открытие после выбранного дня/);
 
   dateView.mode('planned');
-  dateView.field('plannerDate', '2026-11-08');
-  assert.equal(dateView.$('plannerDate').value, '');
-  assert.match(dateView.$('plannerCards').innerHTML, /Свежая заявка/);
-  dateView.field('plannerDate', '2026-11-13');
-  assert.equal(dateView.$('plannerDate').value, '2026-11-13');
+  dateView.field('plannerTime', '12:00');
+  assert.match(dateView.$('plannerDateNote').textContent, /Укажите дату игры/);
+  dateView.field('plannerTime', '');
+  dateView.field('plannerDate', '31.11.2026', 'blur');
+  assert.equal(dateView.$('plannerDate').value, '31.11.2026');
+  assert.equal(dateView.$('plannerCards').innerHTML, '');
+  assert.match(dateView.$('plannerDateNote').textContent, /Введите существующую дату/);
+  dateView.field('plannerDate', '08.11.2026', 'blur');
+  assert.equal(dateView.$('plannerDate').value, '08.11.2026');
+  assert.match(dateView.$('plannerDateNote').textContent, /Эта дата уже прошла/);
+  dateView.field('plannerDate', '9.11.2026', 'blur');
+  assert.equal(dateView.$('plannerDate').value, '09.11.2026');
+  dateView.field('plannerTime', '15:00');
+  assert.match(dateView.$('plannerDateNote').textContent, /Это время уже прошло/);
+  dateView.field('plannerTime', '15:02');
+  assert.match(dateView.$('plannerCards').innerHTML, /Откроется на границе/);
+  assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Закроется на границе/);
+  await dateView.advance(60101);
+  assert.match(dateView.$('plannerDateNote').textContent, /Это время уже прошло/);
+  dateView.field('plannerTime', '');
+  dateView.field('plannerDate', '13.11.2026', 'blur');
+  assert.equal(dateView.$('plannerDate').value, '13.11.2026');
   assert.match(dateView.$('plannerDateNote').textContent, /за пределами горизонта каталога.*Список может быть неполным/);
 
   // A successful connected refresh must use the live server's metadata, not
@@ -225,6 +279,11 @@ function noNaN(harness) {
   assert.deepEqual(await csvIds(online.exportsCreated[0]), [999]);
   assert.match(await online.exportsCreated[0].text(), /2026-11-09T12:00:00\.000Z/);
   online.field('plannerSearch', '', 'input');
+  online.field('plannerDate', '17.11.20', 'input');
+  online.responses.push({ body: fresh });
+  await online.planner.refresh(true);
+  assert.equal(online.$('plannerDate').value, '17.11.20', 'Fresh catalog does not overwrite uncommitted text');
+  online.$('plannerDateClear').emit('click');
   noNaN(online);
 
   // A failed check retains the usable catalog while removing any fresh label.
@@ -330,5 +389,5 @@ function noNaN(harness) {
   assert.equal(pagesTimeout.$('plannerRefresh').disabled, false);
   assert.match(pagesTimeout.$('plannerConnection').textContent, /45 секунд/);
 
-  console.log('Planner UI integration tests passed: offline clock boundaries, date selection and reset, live refresh, partial/failing/pending source states, ownership/overlaps, filters, finite chart data, complete filtered CSV downloads.');
+  console.log('Planner UI integration tests passed: clock boundaries, manual and calendar date entry, exact Moscow time, live refresh, ownership/overlaps, filters, finite chart data, filtered CSV downloads.');
 })().catch(error => { console.error(error); process.exitCode = 1; });

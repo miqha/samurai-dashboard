@@ -79,16 +79,18 @@
           <div class="planner-schedule">
             <div class="planner-modes" id="plannerModes" aria-label="Список турниров"><button data-play-mode="recommended" class="active">Сейчас по уровню</button><button data-play-mode="open">Все открытые окна</button><button data-play-mode="upcoming">Скоро начнутся</button><button data-play-mode="planned">В заявках команды</button></div>
             <div class="planner-date-controls">
-              <label for="plannerDate">Дата игры (МСК)</label>
-              <input id="plannerDate" type="date" aria-describedby="plannerDateNote">
-              <button id="plannerDateClear" type="button" hidden>Сбросить дату</button>
+              <label>Дата игры (МСК)<input id="plannerDate" type="text" placeholder="ДД.ММ.ГГГГ" maxlength="10" autocomplete="off" aria-describedby="plannerDateNote"></label>
+              <button id="plannerCalendarToggle" type="button" aria-expanded="false" aria-controls="plannerDatePicker">Календарь</button>
+              <input id="plannerDatePicker" type="date" aria-label="Выбрать дату игры в календаре" hidden>
+              <label>Время МСК (необязательно)<input id="plannerTime" type="time" step="60" aria-describedby="plannerDateNote"></label>
+              <button id="plannerDateClear" type="button" hidden>Сбросить дату и время</button>
             </div>
           </div>
           <p class="planner-date-note" id="plannerDateNote" aria-live="polite"></p>
           <div class="planner-toolbar"><label>Цель<select id="plannerTarget"><option value="balanced">В свой уровень · 30–65%</option><option value="comfort">Комфорт · 45–75%</option><option value="challenge">Тренировка · 20–50%</option></select></label><label>Формат<select id="plannerFormat"><option value="all">Синхрон и асинхрон</option><option value="8">Асинхрон</option><option value="3">Синхрон</option><option value="6">Строго синхронный</option></select></label><label>Объём<select id="plannerLength"><option value="all">Любое число вопросов</option><option value="36">До 36 вопросов</option><option value="60">До 60 вопросов</option></select></label><label>Порядок<select id="plannerSort"><option value="fit">По соответствию уровню</option><option value="end">Раньше заканчиваются</option><option value="start">Раньше начинаются</option></select></label><label class="planner-search">Название<input id="plannerSearch" type="search" placeholder="Найти пакет…"></label></div>
           <p class="chart-note" id="plannerResultCount"></p>
           <div class="planner-grid" id="plannerCards"></div><div class="planner-load-more"><button class="button" id="plannerMore" hidden>Показать ещё</button></div>
-          <div class="notice">Открытое окно отыгрыша означает, что срок пакета ещё идёт. Наличие площадки в Петербурге, свободных мест, студенческого тарифа и допуск команды нужно подтвердить у организатора. Если срок заявок закрыт, карточка будет помечена и не попадёт в рекомендации.</div>
+          <div class="notice">В списки входят турниры с известным сроком подачи заявок, на которые ещё можно зарегистрироваться. Наличие площадки в Петербурге, свободных мест, студенческого тарифа и допуск команды нужно подтвердить у организатора.</div>
           <article class="panel calibration-note" id="plannerModelNote"></article>
           <article class="panel"><div class="eyebrow muted">ОЦЕНКИ СЛОЖНОСТИ И ИСТОЧНИКИ</div><h3>Как учитываем Got Questions</h3><div id="plannerSources" class="gq-note"></div></article>
         </section>
@@ -127,6 +129,7 @@
   <script src="personal-ui.js"></script>
   <script type="application/json" data-view-src="training-data.js" data-view-global="SAMURAI_TRAINING_DATA" data-views="focus training"></script>
   <script type="application/json" data-view-src="topic-tags-data.js" data-view-global="SAMURAI_TOPICS" data-views="questions training tournament-detail year-review"></script>
+  <script type="application/json" data-view-src="year-review-role-art.js" data-view-global="SAMURAI_ROLE_ART" data-views="year-review"></script>
   <script src="topic-stats.js"></script>
   <script src="registration-training.js"></script>
   <script src="training-core.js"></script>
