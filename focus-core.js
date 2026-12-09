@@ -207,6 +207,24 @@
     return { questions: result, coverage: { playableNewQuestions: playable, classifiedNewQuestions: classified, questionsWithPublishedRate: withPublishedRate,
       linkedPlayedPackages: playedPacks.size, minOpponents: MIN_OPPONENTS } };
   }
+  function categoryPracticeOf(pool, categoryKey) {
+    const category = /^(difficulty|format|forms|handout):([^:]+)$/.exec(String(categoryKey || ''));
+    if (!category) return [];
+    const [, dimension, id] = category, band = dimension === 'difficulty' ? bands.find(b => b.id === id) : null;
+    if (dimension === 'difficulty' ? !band : !Object.hasOwn(labels[dimension], id)) return [];
+    return pool.questions.filter(q => {
+      // Manual changes may widen difficulty, but never the category or the
+      // source's exclusions. Unknown package difficulty stays unavailable.
+      if (q.trueDL === null) return false;
+      if (band) return q.fieldRate !== null && q.fieldRate >= band.min && q.fieldRate < band.max;
+      return dimension === 'forms' ? Array.isArray(q.classification?.forms) && q.classification.forms.includes(id) : q.classification?.[dimension] === id;
+    });
+  }
+  function mistakesCategoryQuestionIds(trainingData, playedData, categoryKey) {
+    // Older saved presets contain only their original difficulty band. Recover
+    // the full category without rebuilding historical focus analytics.
+    return categoryPracticeOf(remediationPool(trainingData, playedData), categoryKey).map(q => q.id);
+  }
   function publicationDate(value) {
     // Only GotQuestions' real publication timestamp is eligible. Fetch/check
     // times and an invalid calendar day must never order this list.
@@ -237,31 +255,26 @@
     }
     const categories = [...groups.values()].map(g => {
       const counts = tally(g.rows), gap = counts.teamRate - counts.fieldRate, weak = gap < -1e-12 && counts.misses > 0;
-      const practice = pool.questions.filter(q => {
-        // Narrow before counting and serializing IDs, so the category's
-        // advertised practice pool is the one the training screen can offer.
-        if (trueDL === null || q.trueDL === null || Math.abs(q.trueDL - trueDL) > REMEDIATION_TOLERANCE + 1e-10) return false;
-        if (g.dimension === 'difficulty') {
-          const b = bands.find(b => b.id === g.id);
-          return q.fieldRate !== null && q.fieldRate >= b.min && q.fieldRate < b.max;
-        }
-        return g.dimension === 'forms' ? Array.isArray(q.classification?.forms) && q.classification.forms.includes(g.id) : q.classification?.[g.dimension] === g.id;
-      });
+      const categoryPractice = categoryPracticeOf(pool, g.key);
+      // Preserve the advertised default band independently from the full
+      // category whitelist used when editing difficulty inside training.
+      const practice = categoryPractice.filter(q => trueDL !== null && Math.abs(q.trueDL - trueDL) <= REMEDIATION_TOLERANCE + 1e-10);
       const ids = practice.map(q => q.id);
       const categoryExplanation = g.dimension === 'difficulty'
         ? 'Новые вопросы той же категории опубликованной доли взятия GotQuestions, минимум 30 команд; для каждого выбрана самая большая опубликованная выборка. Состав и сила поля могли отличаться. Это доля взятия вопроса, не trueDL пакета.'
         : 'Новые вопросы с тем же признаком в опубликованном тексте и инструкциях GotQuestions. Только точное совпадение категории.';
       const difficultyExplanation = trueDL === null
-        ? 'Фактический trueDL сыгранного турнира отсутствует. Подборка недоступна: прогноз сложности не используется.'
-        : 'Только пакеты с фактическим trueDL в пределах ±0,5 от сыгранного турнира (' + trueDL.toLocaleString('ru-RU', { maximumFractionDigits: 5 }) + '). Неизвестная сложность исключена.';
-      const explanation = categoryExplanation + ' ' + difficultyExplanation;
+        ? 'Фактический trueDL сыгранного турнира отсутствует. Автоматический диапазон не задан: откройте подборку и задайте trueDL через «Править». Прогноз сложности не используется.'
+        : 'По умолчанию — пакеты с фактическим trueDL в пределах ±0,5 от сыгранного турнира (' + trueDL.toLocaleString('ru-RU', { maximumFractionDigits: 5 }) + ').';
+      const editExplanation = 'В подходе по умолчанию до 5 вопросов. В тренировке через «Править» можно изменить trueDL, допустимый разброс и число вопросов, сохранив категорию. Пакеты с неизвестной сложностью исключены.';
+      const explanation = categoryExplanation + ' ' + difficultyExplanation + ' ' + editExplanation;
       const focusLabel = tournament.name + ' · ' + g.label;
       return { key: g.key, dimension: g.dimension, id: g.id, label: g.label, ...counts, gap,
         deficit: g.rows.reduce((s, q) => s + q.fieldRate - q.result, 0), relativeGap: gap - overallGap,
         smallSample: counts.questions < 5, weak, priorityEligible: weak && counts.questions >= 3,
         missed: g.rows.filter(q => q.result === 0).map(safeQuestion), trainingQuestionIds: ids, trainingCount: ids.length,
         trainingLabel: 'Тренировать категорию', trainingExplanation: explanation,
-        preset: { questionIds: ids.slice(), authors: [], focusLabel, focusKind: 'mistakes', focusDescription: explanation,
+        preset: { questionIds: ids.slice(), categoryQuestionIds: categoryPractice.map(q => q.id), authors: [], focusLabel, focusKind: 'mistakes', focusDescription: explanation,
           remediation: { tournamentId: tournament.id, tournamentName: tournament.name, categoryKey: g.key,
             categoryLabel: g.label, trueDL,
             teamRate: counts.teamRate, fieldRate: counts.fieldRate, questions: counts.questions } } };
@@ -328,5 +341,5 @@
       rareWins: { ...tally(rareRows), items: rareRows.filter(q => q.result === 1).sort((a, b) => a.fieldRate - b.fieldRate || String(b.date).localeCompare(String(a.date))).map(safeQuestion) },
       performance: { games: timeline.length, meanB: mean(timeline.map(t => t.performance)), medianB: median(timeline.map(t => t.performance)), timeline } };
   }
-  return { version: '1.2.0', build, bands: bands.map(b => ({ ...b })), labels };
+  return { version: '1.2.0', build, mistakesCategoryQuestionIds, bands: bands.map(b => ({ ...b })), labels };
 });

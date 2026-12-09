@@ -48,6 +48,7 @@
   padding: 12px 0 18px;
 }
 .year-picker label, .year-archive label { display: grid; gap: 5px; font-size: 12px; font-weight: 650; }
+.year-picker > label { min-width: 0; max-width: 100%; grid-template-columns: minmax(0, 1fr); }
 .year-picker select, .year-archive select {
   color: #25213c;
   font: inherit;

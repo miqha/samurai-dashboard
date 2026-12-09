@@ -26,7 +26,7 @@
   const viewAssets = $$('script[data-view-src]');
   const assetLoads = new Map();
   let renderSequence = 0;
-  let navigationTarget = null;
+  let scrollTarget = null;
   let selected = all, summary = A.summarize(all), dialogChart = null;
   const colors={red:'#d95140',green:'#7d9a68',gray:'#c5cdb7',ink:'#68785a',line:'#edf0e5',blue:'#7395a1'};
   const names={focus:['Фокус команды','ОТ НАБЛЮДЕНИЯ К ПРАКТИКЕ','Следующий шаг команды'],play:['Что сыграть','АКТУАЛЬНЫЙ КАТАЛОГ','Следующая игра'],overview:['Обзор команды','КОМАНДА В ЦИФРАХ','Большая картина'],tournaments:['Турниры','ВЕСЬ ПУТЬ КОМАНДЫ','История выступлений'],questions:['Вопросы','ВГЛУБЬ ПАКЕТА','Каждый вопрос важен'],players:['Игроки','ЛЮДИ ЗА СТОЛОМ','Команда в лицах'],personal:['Моя статистика','ВАШ ПУТЬ В КОМАНДЕ','Моя статистика'],training:['Тренировки','ПРАКТИКА В ДОДЗЁ','Тренировка внимания'],roster:['Размер состава','СОСТАВ И РЕЗУЛЬТАТ','Размер состава и результат'],authors:['Авторы и редакторы','СТИЛЬ И СОВПАДЕНИЯ','На одной волне'],'year-review':['Итоги года','САМУРАЙСКАЯ САМОИЗОЛЯЦИЯ','Итоги года'],method:['Источники и методика','ПРОЗРАЧНЫЕ ПРАВИЛА','Как устроены цифры']};
@@ -72,12 +72,12 @@
   function assetsFor(view) {
     return viewAssets.filter(asset => asset.dataset.views.split(/\s+/).includes(view) && !window[asset.dataset.viewGlobal]);
   }
-  function go(view, target, options){
+  function go(view, target){
     if(!names[view])view='overview';
     state.view=view;
-    navigationTarget=target?{ id:target,...options }:null;
+    scrollTarget=target||null;
     location.hash=view;
-    if(!navigationTarget)window.scrollTo({top:0,behavior:'instant'});
+    if(!scrollTarget)window.scrollTo({top:0,behavior:'instant'});
     render();
   }
   function render(){
@@ -105,11 +105,11 @@
     const draw = () => {
       ({focus:renderFocus,play:()=>window.SamuraiPlanner?.render(),overview:renderOverview,tournaments:renderTournaments,questions:renderQuestions,players:renderPlayers,personal:renderPersonal,training:renderTraining,roster:renderRoster,authors:renderAuthors,'year-review':()=>window.SamuraiYearReviewView?.render(),method:renderMethod}[state.view])();
       window.SamuraiPlanner?.checkWhenNeeded?.();
-      if(navigationTarget){
-        const anchor=document.getElementById(navigationTarget.id);
+      if(scrollTarget){
+        const anchor=document.getElementById(scrollTarget);
         anchor?.scrollIntoView({block:'start'});
-        if(navigationTarget.focusId)(document.getElementById(navigationTarget.focusId)||anchor)?.focus({preventScroll:true});
-        navigationTarget=null;
+        if(anchor?.getAttribute('tabindex')==='-1')anchor.focus({preventScroll:true});
+        scrollTarget=null;
       }
     };
     const needed = assetsFor(state.view);
@@ -229,18 +229,17 @@
   }
   function renderFocus(){
     if(!window.SamuraiFocusView){$('#focusRoot').innerHTML=tableEmpty('Разборы пока не загрузились. Обновите страницу.');return;}
-    window.SamuraiFocusView.render({selected,playedData:window.SAMURAI_PLAYED_QUESTIONS,trainingData:window.SAMURAI_TRAINING_DATA,difficultyData:window.SAMURAI_DIFFICULTY,editSelection:navigationTarget?.editSelection,chart,base,colors,openTournament,onTrain:config=>{
+    window.SamuraiFocusView.render({selected,playedData:window.SAMURAI_PLAYED_QUESTIONS,trainingData:window.SAMURAI_TRAINING_DATA,difficultyData:window.SAMURAI_DIFFICULTY,chart,base,colors,openTournament,onTrain:config=>{
       const prepared=window.SamuraiTrainingView?.prepareFocus(config);
       if(!prepared?.accepted)return false;
-      go('training');return true;
+      go('training',config.focusKind==='mistakes'?'trainingRemediationTitle':null);return true;
     }});
   }
   function renderTraining(){
     if(!window.SamuraiTrainingView){$('#trainingRoot').innerHTML=tableEmpty('Не удалось загрузить тренировку. Обновите страницу.');return;}
     const ds=all.map(t=>difficultyOf(t).trueDL).filter(finite).sort((a,b)=>a-b);
     const recommendedDifficulty=ds.length?ds[Math.floor(ds.length/2)]:5;
-    window.SamuraiTrainingView.render({data:window.SAMURAI_TRAINING_DATA,history:all,playedData:window.SAMURAI_PLAYED_QUESTIONS,chart,base,colors,openTournament,active:true,recommendedDifficulty,
-      onEditMistakes:editSelection=>go('focus','focusMistakesRoot',{focusId:'mistakesTournamentPicker',editSelection})});
+    window.SamuraiTrainingView.render({data:window.SAMURAI_TRAINING_DATA,history:all,playedData:window.SAMURAI_PLAYED_QUESTIONS,chart,base,colors,openTournament,active:true,recommendedDifficulty});
     $('#periodLabel').textContent='Вопросы из опубликованных пакетов';
   }
   function renderRoster(){
@@ -403,7 +402,24 @@
     const dialog=$('#tournamentDialog');if(!dialog.open)dialog.showModal();if(dialogChart)dialogChart.dispose();const dist=t.scoreDistribution||[];if(dist.length){dialogChart=echarts.init($('#distributionChart'),null,{renderer:'svg'});let o=base();o.grid={left:40,right:15,top:15,bottom:32};o.xAxis.data=dist.map(r=>r.score);o.xAxis.name='Взято';o.yAxis.minInterval=1;o.tooltip.formatter=p=>`${p[0].axisValue} взятых: ${p[0].value} команд${Number(p[0].axisValue)===t.score?' · результат самураев':''}`;o.series=[{type:'bar',data:dist.map(r=>({value:r.count,itemStyle:{color:r.score===t.score?colors.red:'#c6d0b9'}})),barMaxWidth:18,itemStyle:{borderRadius:[2,2,0,0]}}];dialogChart.setOption(o);}else $('#distributionChart').innerHTML=tableEmpty('Распределение недоступно.');
   }
   function exportCsv(){const headers=['ID','Турнир','Дата старта','Дата окончания','Формат','Взято','Действительных вопросов','Взятие %','Перфоманс B','Место','Команд в поле','Команд позади %','Среднее поля','Разница к полю','Состав'];const rows=selected.map(t=>{const s=A.summarize([t]);return [t.id,t.name,t.date,t.dateEnd,t.typeName,t.score,s.totalQuestions,finite(s.takeRate)?(s.takeRate*100).toFixed(3):'',perf(t)??'',t.position,t.fieldSize,finite(percentile(t))?percentile(t).toFixed(3):'',finite(s.fieldExpected)?s.fieldExpected.toFixed(3):'',finite(s.excess)?s.excess.toFixed(3):'',(t.players||[]).map(p=>p.name).join(', ')];});const csv='\uFEFF'+[headers,...rows].map(r=>r.map(v=>'"'+String(v??'').replace(/"/g,'""')+'"').join(';')).join('\r\n');const blob=new Blob([csv],{type:'text/csv;charset=utf-8;'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=`samurai-tournaments-${state.year}-${new Date().toISOString().slice(0,10)}.csv`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-  document.addEventListener('click',ev=>{const retry=ev.target.closest('[data-retry-view]');if(retry){render();return;}const v=ev.target.closest('[data-view]');if(v){go(v.dataset.view,v.dataset.scrollTarget);return;}const t=ev.target.closest('[data-tournament]');if(t){openTournament(t.dataset.tournament);return;}const p=ev.target.closest('[data-player]');if(p){if($('#tournamentDialog').open)$('#tournamentDialog').close();if(state.view!=='players'){state.view='players';location.hash='players';}choosePlayer(p.dataset.player);return;}});
+  const sectionMenu = $('#sectionMenu');
+  const compactMenu = matchMedia('(max-width: 960px)');
+  const syncSectionMenu = () => { sectionMenu.open = !compactMenu.matches; };
+  compactMenu.addEventListener('change', syncSectionMenu);
+  syncSectionMenu();
+  document.addEventListener('click',ev=>{
+    const retry=ev.target.closest('[data-retry-view]');if(retry){render();return;}
+    const v=ev.target.closest('[data-view]');
+    if(v){
+      const fromCompactMenu=compactMenu.matches&&sectionMenu.contains(v);
+      if(fromCompactMenu)sectionMenu.open=false;
+      go(v.dataset.view,v.dataset.scrollTarget);
+      if(fromCompactMenu)$('#main').focus({preventScroll:true});
+      return;
+    }
+    const t=ev.target.closest('[data-tournament]');if(t){openTournament(t.dataset.tournament);return;}
+    const p=ev.target.closest('[data-player]');if(p){if($('#tournamentDialog').open)$('#tournamentDialog').close();if(state.view!=='players'){state.view='players';location.hash='players';}choosePlayer(p.dataset.player);}
+  });
   document.addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('tr[data-tournament],tr[data-player]')){ev.preventDefault();ev.target.click();}});
   [['filterYear','year'],['filterType','type'],['filterPlayer','player']].forEach(([id,key])=>$('#'+id).addEventListener('change',ev=>{if(key==='year'){chooseYear(ev.target.value);return;}state[key]=ev.target.value;render();}));
   const reset=()=>{state.year=state.type=state.player='all';['filterYear','filterType','filterPlayer'].forEach(id=>$('#'+id).value='all');render();};$('#resetFilters').onclick=()=>{reset();$('#playersYear').value=state.year;};$('#resetEmpty').onclick=$('#resetFilters').onclick;
@@ -414,7 +430,7 @@
   for(const kind of ['rare','miss'])$('#'+kind+'MinTeams').onchange=ev=>{const value=Number(ev.target.value);state[kind+'MinTeams']=[0,10,30].includes(value)?value:0;renderQuestionLists();};
   $('#questionMode').onclick=ev=>{const b=ev.target.closest('button');if(!b)return;state.question=b.dataset.mode;$$('#questionMode button').forEach(x=>x.classList.toggle('active',x===b));renderQuestions();};
   $('#tournamentSearch').oninput=ev=>{state.search=ev.target.value;drawTournamentTable();};$('#exportCsv').onclick=()=>{if(state.view==='play'&&window.SamuraiPlanner)window.SamuraiPlanner.exportCsv();else exportCsv();};$('#closeDialog').onclick=()=>$('#tournamentDialog').close();$('#tournamentDialog').addEventListener('click',ev=>{if(ev.target===$('#tournamentDialog')){const r=ev.target.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)ev.target.close();}});
-  window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(names[view]&&view!==state.view){navigationTarget=null;state.view=view;render();}});
+  window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(names[view]&&view!==state.view){scrollTarget=null;state.view=view;render();}});
   let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{charts.forEach(c=>c.resize());if(dialogChart)dialogChart.resize();},120);});
   populate();if(names[location.hash.slice(1)])state.view=location.hash.slice(1);
   window.SAMURAI_APP={state,get selected(){return selected;},get summary(){return summary;},go,openTournament};

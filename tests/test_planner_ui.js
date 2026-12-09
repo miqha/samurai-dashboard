@@ -206,9 +206,13 @@ function noNaN(harness) {
   assert.deepEqual(await csvIds(dateView.exportsCreated[1]), [410]);
   assert.equal(dateView.anchorsCreated[1].download, 'samurai-play-date-2026-11-10-0130.csv');
   dateView.field('plannerTime', '24:00');
-  assert.match(dateView.$('plannerDateNote').textContent, /Введите время по Москве/);
+  assert.match(dateView.$('plannerScheduleError').textContent, /Введите время по Москве/);
+  assert.equal(dateView.$('plannerTime').attributes['aria-describedby'], 'plannerTimeHint plannerScheduleError');
+  assert.equal(dateView.$('plannerDate').attributes['aria-describedby'], 'plannerDateHint');
   assert.equal(dateView.$('plannerCards').innerHTML, '');
   dateView.field('plannerTime', '');
+  assert.equal(dateView.$('plannerScheduleError').textContent, '');
+  assert.equal(dateView.$('plannerTime').attributes['aria-invalid'], 'false');
   assert.match(dateView.$('plannerCards').innerHTML, /Ночное открытие в Москве/);
 
   dateView.field('plannerFormat', '8');
@@ -239,28 +243,49 @@ function noNaN(harness) {
 
   dateView.mode('planned');
   dateView.field('plannerTime', '12:00');
-  assert.match(dateView.$('plannerDateNote').textContent, /Укажите дату игры/);
+  assert.match(dateView.$('plannerScheduleError').textContent, /Укажите дату игры/);
+  assert.equal(dateView.$('plannerDate').attributes['aria-describedby'], 'plannerDateHint plannerScheduleError');
   dateView.field('plannerTime', '');
   dateView.field('plannerDate', '31.11.2026', 'blur');
   assert.equal(dateView.$('plannerDate').value, '31.11.2026');
   assert.equal(dateView.$('plannerCards').innerHTML, '');
-  assert.match(dateView.$('plannerDateNote').textContent, /Введите существующую дату/);
+  assert.match(dateView.$('plannerScheduleError').textContent, /Введите существующую дату/);
   dateView.field('plannerDate', '08.11.2026', 'blur');
   assert.equal(dateView.$('plannerDate').value, '08.11.2026');
-  assert.match(dateView.$('plannerDateNote').textContent, /Эта дата уже прошла/);
+  assert.match(dateView.$('plannerScheduleError').textContent, /Эта дата уже прошла/);
   dateView.field('plannerDate', '9.11.2026', 'blur');
   assert.equal(dateView.$('plannerDate').value, '09.11.2026');
   dateView.field('plannerTime', '15:00');
-  assert.match(dateView.$('plannerDateNote').textContent, /Это время уже прошло/);
+  assert.match(dateView.$('plannerScheduleError').textContent, /Это время уже прошло/);
   dateView.field('plannerTime', '15:02');
   assert.match(dateView.$('plannerCards').innerHTML, /Откроется на границе/);
   assert.doesNotMatch(dateView.$('plannerCards').innerHTML, /Закроется на границе/);
   await dateView.advance(60101);
-  assert.match(dateView.$('plannerDateNote').textContent, /Это время уже прошло/);
+  assert.match(dateView.$('plannerScheduleError').textContent, /Это время уже прошло/);
   dateView.field('plannerTime', '');
   dateView.field('plannerDate', '13.11.2026', 'blur');
   assert.equal(dateView.$('plannerDate').value, '13.11.2026');
   assert.match(dateView.$('plannerDateNote').textContent, /за пределами горизонта каталога.*Список может быть неполным/);
+
+  // Distinguish an empty schedule from matches hidden by other filters.
+  const recovery = harness({ dateFixtures: true });
+  recovery.field('plannerDate', '10.11.2026', 'blur');
+  recovery.field('plannerTime', '00:30');
+  recovery.field('plannerSearch', 'нет такого', 'input');
+  recovery.field('plannerFormat', '6');
+  recovery.field('plannerLength', '12');
+  assert.match(recovery.$('plannerCards').innerHTML, /По этим фильтрам турниров не нашлось/);
+  assert.equal(recovery.$('plannerClearFilters').hidden, false);
+  recovery.$('plannerClearFilters').emit('click');
+  assert.equal(recovery.$('plannerClearFilters').hidden, true);
+  assert.equal(recovery.$('plannerSearch').value, '');
+  assert.equal(recovery.$('plannerSearch').focused, true);
+  assert.equal(recovery.$('plannerFormat').value, 'all');
+  assert.equal(recovery.$('plannerLength').value, 'all');
+  assert.match(recovery.$('plannerResultCount').textContent, /10.11.2026 в 00:30: 2\b/);
+  recovery.field('plannerTime', '23:59');
+  assert.match(recovery.$('plannerCards').innerHTML, /Нет доступных турниров в выбранное время/);
+  assert.equal(recovery.$('plannerClearFilters').hidden, true);
 
   // A successful connected refresh must use the live server's metadata, not
   // infer freshness merely because a fetch returned HTTP 200.

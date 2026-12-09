@@ -39,7 +39,29 @@
 .training-remediation-facts > div { background: #f3f5eb; padding: 13px 15px; min-width: 0; }
 .training-remediation-facts dt { color: #647357; font-size: 11px; line-height: 1.4; }
 .training-remediation-facts dd { margin: 5px 0 0; color: #354934; font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
-.training-remediation > .tiny-note { line-height: 1.65; }
+.training-remediation-status { margin: 14px 0 0; color: #485840; font-size: 13px; line-height: 1.65; }
+.training-remediation-inputs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 16px;
+}
+.training-remediation-inputs label { display: block; color: #354934; font-size: 14px; font-weight: 600; }
+.training-remediation-inputs small { display: block; margin-top: 4px; color: #596851; font-size: 12px; }
+.training-remediation-inputs input {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 44px;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #6c7d61;
+  border-radius: 5px;
+  background: #fffefa;
+  color: #273725;
+  font: 16px var(--font);
+}
+.training-remediation-inputs input[aria-invalid="true"] { border: 2px solid #a13227; }
+.training-remediation-error { margin: 5px 0 0; color: #a13227; font-size: 13px; }
 .training-remediation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
 .training-remediation-actions button { margin: 0; min-height: 44px; }
 .training-remediation-actions .secondary-button { background: #f0f3e7; color: #425b36; border: 1px solid #d6dfca; }

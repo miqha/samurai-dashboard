@@ -11,10 +11,11 @@
   const safeUrl = value => /^https?:\/\//i.test(String(value || '')) ? String(value) : '';
   const block = value => e(value).replace(/\n/g, '<br>');
   const key = 'samurai-training-session-v1', historyKey = 'samurai-training-history-v1', configKey = 'samurai-training-config-v1';
-  const mistakesKey = 'samurai-training-mistakes-v1', mistakesTolerance = .5;
+  const mistakesKey = 'samurai-training-mistakes-v1', mistakesTolerance = .5, mistakesCount = 5, maxMistakesCount = 36;
   let context, mount, pool = [], session = null, history = [], restored = false, initialized = false, sound = true, audio = null, storageWarning = false, resultSession = null, active = false, hasSavedConfig = false, defaultDifficultyResolved = false;
-  let mistakesConfig = null;
+  let mistakesConfig = null, mistakesDraft = null, mistakesBank = null;
   let config = { author: 'all', topic: 'all', format: 'kvrm', difficulty: null, anyDifficulty: false, tolerance: 1, count: 10, excludeSeen: true };
+  const between = (value, min, max) => finite(value) && value >= min && value <= max;
   function load(storageKey, fallback) { try { const raw = root.localStorage.getItem(storageKey); return raw ? JSON.parse(raw) : fallback; } catch (_) { return fallback; } }
   function save(storageKey, value) { try { root.localStorage.setItem(storageKey, JSON.stringify(value)); return true; } catch (_) { storageWarning = true; const notice = mount && mount.querySelector('#trainingStorageNotice'); if (notice) { notice.hidden = false; notice.textContent = 'Браузер не смог сохранить тренировку. Результаты доступны до закрытия страницы; скачайте их после завершения.'; } return false; } }
   function persist() { if (session) save(key, session); }
@@ -29,9 +30,9 @@
     const saved = load(key, null); if (C.validSession(saved)) { session = saved; restored = true; C.advance(session, Date.now()); persist(); }
     history = load(historyKey, []); history = Array.isArray(history) ? history.filter(C.validSession).slice(0, 12) : [];
     const previous = load(configKey, null);
-    mistakesConfig = mistakesSetup(load(mistakesKey, null));
+    mistakesConfig = mistakesSetup(load(mistakesKey, null), true);
     if (previous?.focusKind === 'mistakes') {
-      mistakesConfig ||= mistakesSetup(previous);
+      mistakesConfig ||= mistakesSetup(previous, true);
       save(mistakesKey, mistakesConfig);
       save(configKey, null);
     } else if (previous && typeof previous === 'object' && !Array.isArray(previous)) {
@@ -81,6 +82,15 @@
     initialize();
     const data = context.data || root.SAMURAI_TRAINING_DATA || root.SAMURAI_TRAINING || {};
     pool = C.withTopics(C.questions(data), topicData());
+    if (mistakesConfig && mistakesBank !== data && Array.isArray(data.questions)) {
+      const getIds = root.SamuraiFocusCore?.mistakesCategoryQuestionIds;
+      if (getIds) {
+        mistakesConfig.categoryQuestionIds = getIds(data, context.playedData || root.SAMURAI_PLAYED_QUESTIONS, mistakesConfig.remediation.categoryKey);
+        delete mistakesConfig.questionIds;
+        save(mistakesKey, mistakesConfig);
+      }
+      mistakesBank = data;
+    }
     if (!config.anyDifficulty && (!finite(config.difficulty) || !hasSavedConfig && !defaultDifficultyResolved)) {
       const difficulties = [...new Map(pool.filter(q => finite(q.package.trueDl)).map(q => [q.package.id || q.package.name, q.package.trueDl])).values()].sort((a, b) => a - b);
       const targetDifficulty = finite(context.recommendedDifficulty) ? context.recommendedDifficulty : difficulties.length ? difficulties[Math.floor(difficulties.length / 2)] : 5;
@@ -158,26 +168,32 @@
     if (mount && isVisible()) draw();
     return { accepted: true };
   }
-  function mistakesSetup(preset) {
+  function mistakesSetup(preset, restoring = false) {
     const r = preset?.remediation;
-    if (preset?.focusKind !== 'mistakes' || !Array.isArray(preset.questionIds) || r?.tournamentId == null || !r.categoryKey) return null;
-    const difficulty = finite(r.trueDL) && r.trueDL >= 0 && r.trueDL <= 10 ? r.trueDL : null;
+    const fullCategory = Array.isArray(preset?.categoryQuestionIds);
+    if (preset?.focusKind !== 'mistakes' || !fullCategory && !Array.isArray(preset.questionIds) || r?.tournamentId == null || !r.categoryKey) return null;
+    const originalDifficulty = between(r.trueDL, 0, 10) ? r.trueDL : null;
+    const useSavedSettings = restoring && fullCategory;
+    const ids = [...new Set((fullCategory ? preset.categoryQuestionIds : preset.questionIds).map(String))];
     const remediation = {
       tournamentId: String(r.tournamentId), tournamentName: String(r.tournamentName || '').slice(0, 300),
       categoryKey: String(r.categoryKey).slice(0, 100), categoryLabel: String(r.categoryLabel || preset.focusLabel || '').slice(0, 160),
-      trueDL: difficulty, teamRate: finite(r.teamRate) ? r.teamRate : null,
+      trueDL: originalDifficulty, teamRate: finite(r.teamRate) ? r.teamRate : null,
       fieldRate: finite(r.fieldRate) ? r.fieldRate : null, questions: finite(r.questions) ? r.questions : null
     };
     return {
-      author: 'all', topic: 'all', format: 'kvrm', difficulty, anyDifficulty: false, tolerance: mistakesTolerance,
-      count: 10, excludeSeen: true, questionIds: [...new Set(preset.questionIds.map(String))], remediation,
+      author: 'all', topic: 'all', format: 'kvrm', anyDifficulty: false, excludeSeen: true,
+      difficulty: useSavedSettings && between(preset.difficulty, 0, 10) ? preset.difficulty : originalDifficulty,
+      tolerance: useSavedSettings && between(preset.tolerance, 0, 10) ? preset.tolerance : mistakesTolerance,
+      count: useSavedSettings && Number.isInteger(preset.count) && between(preset.count, 1, maxMistakesCount) ? preset.count : mistakesCount,
+      ...(fullCategory ? { categoryQuestionIds: ids } : { questionIds: ids }), remediation,
       focusKind: 'mistakes', focusLabel: String(preset.focusLabel || remediation.categoryLabel).slice(0, 160),
       focusDescription: String(preset.focusDescription || '').slice(0, 1800)
     };
   }
   function clearMistakes() {
     if (!mistakesConfig) return;
-    mistakesConfig = null;
+    mistakesConfig = mistakesDraft = mistakesBank = null;
     save(mistakesKey, null);
   }
   function prepareFocus(preset) {
@@ -187,6 +203,8 @@
       const setup = mistakesSetup(preset);
       if (!setup) return { accepted: false, reason: 'empty_selection' };
       mistakesConfig = setup;
+      mistakesDraft = null;
+      mistakesBank = setup.categoryQuestionIds ? root.SAMURAI_TRAINING_DATA : null;
       save(mistakesKey, mistakesConfig);
     } else {
       const ids = Array.isArray(preset?.questionIds) ? [...new Set(preset.questionIds.map(String))] : [];
@@ -215,24 +233,82 @@
     return `<div class="notice training-focus"><strong>Подборка из «Фокуса команды» · ${e(config.focusLabel)}</strong><p>${e(description)}</p><div class="training-focus-actions">${link}<button type="button" class="training-inline" id="trainingClearFocus">Снять подборку</button></div></div>`;
   }
   function mistakesCandidates(setup) {
-    return finite(setup.difficulty) ? C.candidates(pool, setup, seenIds()) : [];
+    return finite(setup.difficulty) ? C.candidates(pool, { ...setup, questionIds: setup.categoryQuestionIds || setup.questionIds }, seenIds()) : [];
+  }
+  function mistakesAvailability(setup, available) {
+    if (!finite(setup.difficulty)) return 'У турнира нет опубликованного trueDL. Нажмите «Править» и задайте сложность вручную.';
+    if (!available.length) return 'Подходящих новых вопросов нет. Попробуйте изменить сложность или разброс.';
+    const total = counted(available.length, 'вопрос', 'вопроса', 'вопросов');
+    return `Доступно: ${total}.${available.length < setup.count ? ` В тренировке будет ${total}.` : ''}`;
   }
   function drawMistakesSetup(target) {
     const setup = mistakesConfig, r = setup.remediation;
-    const available = mistakesCandidates(setup), hasDifficulty = finite(setup.difficulty);
-    const difficulty = hasDifficulty ? `${num(setup.difficulty, 6)} ± ${num(setup.tolerance, 1)}` : 'Не опубликован';
-    const note = !hasDifficulty ? 'В подборке нет trueDL. Нажмите «Править», чтобы обновить выбор или указать другой турнир.'
-      : !available.length ? 'В этой категории и диапазоне нет новых вопросов. Выберите другую категорию или турнир.'
-      : `Доступно: ${counted(available.length, 'вопрос', 'вопроса', 'вопросов')}. В тренировке: ${Math.min(setup.count, available.length)}.`;
+    const available = mistakesDraft ? [] : mistakesCandidates(setup), hasDifficulty = finite(setup.difficulty);
+    const difficulty = hasDifficulty ? `${num(setup.difficulty, 6)} ± ${num(setup.tolerance, 6)}` : 'Не задана';
     target.innerHTML = `<article class="panel training-remediation">
-      <div class="panel-head"><h3>Работа над ошибками</h3></div>
-      <dl class="training-remediation-facts"><div><dt>Турнир</dt><dd>${e(r.tournamentName)}</dd></div><div><dt>Категория</dt><dd>${e(r.categoryLabel)}</dd></div><div><dt>Сложность пакетов · trueDL</dt><dd>${e(difficulty)}</dd></div></dl>
-      <p class="tiny-note" id="trainingAvailability">${e(note)}</p>
-      <div class="training-remediation-actions"><button id="trainingResetMistakes" class="button secondary-button" type="button">Сбросить</button><button id="trainingEditMistakes" class="button secondary-button" type="button">Править</button><button id="trainingStart" class="training-primary" type="button"${available.length ? '' : ' disabled'}>Начать</button></div>
+      <div class="panel-head"><h3 id="trainingRemediationTitle" tabindex="-1">Работа над ошибками</h3></div>
+      <dl class="training-remediation-facts"><div><dt>Турнир</dt><dd>${e(r.tournamentName)}</dd></div><div><dt>Категория</dt><dd>${e(r.categoryLabel)}</dd></div>${mistakesDraft ? '' : `<div><dt>Сложность пакетов · trueDL</dt><dd>${e(difficulty)}</dd></div><div><dt>Число вопросов</dt><dd>${setup.count}</dd></div>`}</dl>
+      ${mistakesDraft ? mistakesEditorMarkup() : `<p class="training-remediation-status" id="trainingAvailability">${e(mistakesAvailability(setup, available))}</p>
+      <div class="training-remediation-actions"><button id="trainingResetMistakes" class="button secondary-button" type="button">Сбросить</button><button id="trainingEditMistakes" class="button secondary-button" type="button">Править</button><button id="trainingStart" class="training-primary" type="button"${available.length ? '' : ' disabled'}>Начать</button></div>`}
     </article>`;
+    if (mistakesDraft) { bindMistakesEditor(); return; }
     mount.querySelector('#trainingResetMistakes').onclick = () => { clearMistakes(); draw(); mount.querySelector('#trainingAuthor')?.focus?.(); };
-    mount.querySelector('#trainingEditMistakes').onclick = () => context.onEditMistakes?.(r);
-    mount.querySelector('#trainingStart').onclick = () => startSession(mistakesCandidates(setup), setup);
+    mount.querySelector('#trainingEditMistakes').onclick = () => {
+      mistakesDraft = { difficulty: setup.difficulty == null ? '' : num(setup.difficulty, 20), tolerance: num(setup.tolerance, 20), count: String(setup.count) };
+      draw(); mount.querySelector('#mistakesDifficulty').focus?.();
+    };
+    mount.querySelector('#trainingStart').onclick = () => {
+      const { categoryQuestionIds, questionIds, ...settings } = setup;
+      startSession(mistakesCandidates(setup), settings);
+    };
+  }
+  const mistakesFields = [
+    { key: 'difficulty', id: 'mistakesDifficulty', label: 'Сложность пакетов · trueDL', hint: 'От 0 до 10. Например, 5,5.', error: 'Введите сложность от 0 до 10.', min: 0, max: 10 },
+    { key: 'tolerance', id: 'mistakesTolerance', label: 'Разброс сложности · ± trueDL', hint: 'От 0 до 10. Например, 0,5.', error: 'Введите разброс от 0 до 10.', min: 0, max: 10 },
+    { key: 'count', id: 'mistakesCount', label: 'Число вопросов', hint: `От 1 до ${maxMistakesCount}.`, error: `Введите целое число от 1 до ${maxMistakesCount}.`, min: 1, max: maxMistakesCount, integer: true }
+  ];
+  function mistakesEditorMarkup() {
+    return `<form id="mistakesSettings" novalidate><div class="training-remediation-inputs">${mistakesFields.map(f => `<div><label for="${f.id}">${f.label}</label><small id="${f.id}Hint">${f.hint}</small><input type="text" inputmode="${f.integer ? 'numeric' : 'decimal'}" id="${f.id}" value="${e(mistakesDraft[f.key])}" aria-describedby="${f.id}Hint ${f.id}Error" required><p class="training-remediation-error" id="${f.id}Error" hidden></p></div>`).join('')}</div>
+      <p class="training-remediation-status" id="trainingAvailability" role="status" aria-atomic="true"></p><div class="training-remediation-actions"><button id="trainingCancelMistakes" class="button secondary-button" type="button">Отмена</button><button class="training-primary" type="submit">Сохранить</button></div></form>`;
+  }
+  function bindMistakesEditor() {
+    const fields = mistakesFields.map(f => ({ ...f, input: mount.querySelector('#' + f.id), message: mount.querySelector(`#${f.id}Error`) }));
+    const notice = mount.querySelector('#trainingAvailability');
+    const close = () => { mistakesDraft = null; draw(); mount.querySelector('#trainingEditMistakes').focus?.(); };
+    const read = (submit = false) => {
+      const settings = { ...mistakesConfig };
+      let firstError;
+      for (const f of fields) {
+        const raw = f.input.value.trim();
+        mistakesDraft[f.key] = f.input.value;
+        const pattern = f.integer ? /^\d+$/ : /^\d+(?:[,.]\d+)?$/;
+        const value = pattern.test(raw) ? Number(raw.replace(',', '.')) : NaN;
+        const valid = between(value, f.min, f.max) && (!f.integer || Number.isInteger(value));
+        settings[f.key] = value;
+        if (!valid) firstError ||= f.input;
+        if (submit || !f.message.hidden) {
+          f.message.textContent = valid ? '' : f.error;
+          f.message.hidden = valid;
+          f.input.setAttribute('aria-invalid', String(!valid));
+        }
+      }
+      const status = firstError ? 'Заполните три поля, чтобы увидеть число подходящих вопросов.' : mistakesAvailability(settings, mistakesCandidates(settings));
+      if (notice.textContent !== status) notice.textContent = status;
+      if (submit && firstError) firstError.focus?.();
+      return firstError ? null : settings;
+    };
+    for (const f of fields) f.input.oninput = () => read();
+    mount.querySelector('#trainingCancelMistakes').onclick = close;
+    mount.querySelector('#mistakesSettings').onsubmit = event => {
+      event.preventDefault();
+      const settings = read(true);
+      if (!settings) return;
+      mistakesConfig = settings;
+      save(mistakesKey, settings);
+      close();
+      announce('Настройки тренировки сохранены.');
+    };
+    read();
   }
   function registrationMarkup() {
     const rows = C.registrations(registrationData(), Date.now(), config.includePastRegistrations);
@@ -314,7 +390,9 @@
   function startSession(available, setup) {
     const next = C.createSession(available, setup, Date.now());
     if (!next) return;
-    unlockAudio(); session = next; restored = false; resultSession = null; persist(); draw(); announce('Вопрос открыт для чтения. Нажмите «Начать отсчёт», когда закончите читать.');
+    unlockAudio(); session = next; restored = false; resultSession = null; persist(); draw();
+    mount.querySelector('#trainingQuestionHeading')?.focus?.();
+    announce('Вопрос открыт для чтения. Нажмите «Начать отсчёт», когда закончите читать.');
   }
   function mediaMarkup(question, review = false, blurred = false) {
     const media = (question.media || []).filter(m => review || !m.role || ['question', 'handout'].includes(m.role));
@@ -330,11 +408,11 @@
   function drawQuestion(target) {
     const q = session.questions[session.index], a = C.current(session), locked = session.status === 'locked', reading = session.status === 'reading';
     const count = session.questions.length;
-    target.innerHTML = `${restored ? '<div class="notice training-restore">Восстановила вашу тренировку. Чтение не запускает отсчёт; запущенный таймер учитывает время после закрытия страницы, пауза сохраняется.</div>' : ''}<div class="training-session-head"><div><div class="eyebrow muted">ВОПРОС ${session.index + 1} ИЗ ${count}</div><h3>${reading ? 'Прочитайте. Затем запустите минуту.' : 'Один вопрос. Одна минута.'}</h3></div><span class="pill">${e(q.package.name || 'Пакет')} · trueDL ${num(q.package.trueDl, 2)}</span></div><div class="training-progress" aria-label="Прогресс тренировки"><span style="width:${session.index / count * 100}%"></span></div>${q.flags && q.flags.nonstandardTiming || q.package.type === 'si' ? '<div class="notice training-timing-notice">У этого вопроса может быть особый формат или регламент. В тренажёре используется режим 60 + 10 секунд; сверяйтесь с текстом вопроса.</div>' : ''}<div class="training-arena"><article class="panel training-question"><div class="training-question-meta"><span>${q.authors.length ? e(q.authors.map(a => a.name).join(', ')) : 'Автор не указан'}</span><span>${q.number ? `№ ${e(q.number)}` : 'Вопрос'} · ${e(q.package.name || '')}</span></div>${q.form ? `<div class="training-question-form">Форма ответа: ${e(q.form)}</div>` : ''}<div class="training-question-text${session.paused ? ' training-blurred' : ''}">${block(q.text)}</div>${mediaMarkup(q, false, session.paused)}<div class="training-answer-form"><label for="trainingAnswer">Ваш ответ</label><textarea id="trainingAnswer" rows="3" maxlength="2000" placeholder="Напишите версию и сдайте ответ…"${locked || reading || session.paused ? ' disabled' : ''}>${e(a.answer)}</textarea><div class="training-answer-bottom"><span id="trainingAnswerState">${locked ? 'Ответ зафиксирован. Разбор появится после завершения.' : reading ? 'Сначала прочитайте вопрос и запустите отсчёт.' : session.paused ? 'Пауза · ввод ответа приостановлен' : 'Черновик сохраняется автоматически в этом браузере'}</span>${reading ? '<span class="training-reading-label">Время на чтение не ограничено</span>' : !locked ? '<button class="training-primary" id="trainingSubmit" type="button">Сдать ответ ↗</button>' : `<button class="training-primary" id="trainingNext" type="button">${session.index === count - 1 ? 'Завершить тренировку' : 'Следующий вопрос'} ↗</button>`}</div></div></article><aside class="training-clock-panel"><div class="eyebrow" id="trainingPhase">ОБСУЖДЕНИЕ</div><div class="training-clock" id="trainingClock" role="timer" aria-live="off">60</div><div class="training-clock-caption" id="trainingClockCaption">секунд на вопрос</div><div class="training-clock-track"><span id="trainingClockTrack"></span></div><p id="trainingClockNote">Один сигнал — 50 секунд.<br>Два — минута, сдайте ответ за 10 секунд.</p><div class="training-clock-actions">${reading ? '<button id="trainingStartTimer" class="training-primary" type="button">▶ Начать отсчёт</button>' : !locked ? `<button id="trainingPause" type="button">${session.paused ? '▶ Продолжить' : 'Ⅱ Пауза'}</button><button id="trainingSkip" type="button">Пропустить вопрос →</button>` : '<span class="training-lock-note">Ответ сохранён ✓</span>'}<button id="trainingFinish" type="button">Завершить сейчас</button></div><label class="training-checkbox"><input type="checkbox" id="trainingSound"${sound ? ' checked' : ''}> Звуковые сигналы</label></aside></div><p class="tiny-note">Перед каждым вопросом отсчёт начинается только по кнопке «Начать отсчёт». До нажатия доступны текст и раздатки. Запущенный таймер продолжает идти в другой вкладке; время чтения и паузы в результат не входят.</p>`;
+    target.innerHTML = `${restored ? '<div class="notice training-restore">Восстановила вашу тренировку. Чтение не запускает отсчёт; запущенный таймер учитывает время после закрытия страницы, пауза сохраняется.</div>' : ''}<div class="training-session-head"><div><div class="eyebrow muted">ВОПРОС ${session.index + 1} ИЗ ${count}</div><h3 id="trainingQuestionHeading" tabindex="-1">${reading ? 'Прочитайте. Затем запустите минуту.' : 'Один вопрос. Одна минута.'}</h3></div><span class="pill">${e(q.package.name || 'Пакет')} · trueDL ${num(q.package.trueDl, 2)}</span></div><div class="training-progress" aria-label="Прогресс тренировки"><span style="width:${session.index / count * 100}%"></span></div>${q.flags && q.flags.nonstandardTiming || q.package.type === 'si' ? '<div class="notice training-timing-notice">У этого вопроса может быть особый формат или регламент. В тренажёре используется режим 60 + 10 секунд; сверяйтесь с текстом вопроса.</div>' : ''}<div class="training-arena"><article class="panel training-question"><div class="training-question-meta"><span>${q.authors.length ? e(q.authors.map(a => a.name).join(', ')) : 'Автор не указан'}</span><span>${q.number ? `№ ${e(q.number)}` : 'Вопрос'} · ${e(q.package.name || '')}</span></div>${q.form ? `<div class="training-question-form">Форма ответа: ${e(q.form)}</div>` : ''}<div class="training-question-text${session.paused ? ' training-blurred' : ''}">${block(q.text)}</div>${mediaMarkup(q, false, session.paused)}<div class="training-answer-form"><label for="trainingAnswer">Ваш ответ</label><textarea id="trainingAnswer" rows="3" maxlength="2000" placeholder="Напишите версию и сдайте ответ…"${locked || reading || session.paused ? ' disabled' : ''}>${e(a.answer)}</textarea><div class="training-answer-bottom"><span id="trainingAnswerState">${locked ? 'Ответ зафиксирован. Разбор появится после завершения.' : reading ? 'Сначала прочитайте вопрос и запустите отсчёт.' : session.paused ? 'Пауза · ввод ответа приостановлен' : 'Черновик сохраняется автоматически в этом браузере'}</span>${reading ? '<span class="training-reading-label">Время на чтение не ограничено</span>' : !locked ? '<button class="training-primary" id="trainingSubmit" type="button">Сдать ответ ↗</button>' : `<button class="training-primary" id="trainingNext" type="button">${session.index === count - 1 ? 'Завершить тренировку' : 'Следующий вопрос'} ↗</button>`}</div></div></article><aside class="training-clock-panel"><div class="eyebrow" id="trainingPhase">ОБСУЖДЕНИЕ</div><div class="training-clock" id="trainingClock" role="timer" aria-live="off">60</div><div class="training-clock-caption" id="trainingClockCaption">секунд на вопрос</div><div class="training-clock-track"><span id="trainingClockTrack"></span></div><p id="trainingClockNote">Один сигнал — 50 секунд.<br>Два — минута, сдайте ответ за 10 секунд.</p><div class="training-clock-actions">${reading ? '<button id="trainingStartTimer" class="training-primary" type="button">▶ Начать отсчёт</button>' : !locked ? `<button id="trainingPause" type="button">${session.paused ? '▶ Продолжить' : 'Ⅱ Пауза'}</button><button id="trainingSkip" type="button">Пропустить вопрос →</button>` : '<span class="training-lock-note">Ответ сохранён ✓</span>'}<button id="trainingFinish" type="button">Завершить сейчас</button></div><label class="training-checkbox"><input type="checkbox" id="trainingSound"${sound ? ' checked' : ''}> Звуковые сигналы</label></aside></div><p class="tiny-note">Перед каждым вопросом отсчёт начинается только по кнопке «Начать отсчёт». До нажатия доступны текст и раздатки. Запущенный таймер продолжает идти в другой вкладке; время чтения и паузы в результат не входят.</p>`;
     const input = mount.querySelector('#trainingAnswer');
     input.oninput = () => { if (session.status === 'running' && !session.paused) { C.advance(session, Date.now()); if (session.status === 'running') { C.current(session).answer = input.value; persist(); } else draw(); } };
     if (reading) {
-      mount.querySelector('#trainingStartTimer').onclick = () => { unlockAudio(); if (C.startTimer(session, Date.now())) { restored = false; persist(); draw(); announce('Начался отсчёт. Шестьдесят секунд на обсуждение.'); } };
+      mount.querySelector('#trainingStartTimer').onclick = () => { unlockAudio(); if (C.startTimer(session, Date.now())) { restored = false; persist(); draw(); mount.querySelector('#trainingAnswer')?.focus?.(); announce('Начался отсчёт. Шестьдесят секунд на обсуждение.'); } };
     } else if (!locked) {
       mount.querySelector('#trainingSubmit').disabled = session.paused;
       mount.querySelector('#trainingSubmit').onclick = () => { C.advance(session, Date.now()); if (session.status === 'running' && !session.paused) { C.current(session).answer = input.value; C.lock(session, Date.now()); } persist(); draw(); };

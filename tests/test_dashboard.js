@@ -111,7 +111,10 @@ for (const m of html.matchAll(/<select\b([^>]*)>([\s\S]*?)<\/select>/g)) {
   select.value = select.options[0].value;
 }
 const views = [...html.matchAll(/<section\b([^>]*data-section="[^"]+"[^>]*)>/g)].map(m => new Element('section', attrs(m[1])));
-const nav = [...html.matchAll(/<button\b([^>]*data-view="[^"]+"[^>]*)>/g)].map(m => new Element('button', attrs(m[1]))).filter(b => b.attributes.class !== 'method-link');
+const navMarkup = html.match(/<nav id="navigation"[^>]*>([\s\S]*?)<\/nav>/)[1];
+const nav = [...navMarkup.matchAll(/<button\b([^>]*data-view="[^"]+"[^>]*)>/g)].map(m => new Element('button', attrs(m[1])));
+const sectionMenu = elements.get('sectionMenu');
+sectionMenu.contains = node => nav.includes(node);
 const filters = new Element('section', { class: 'filters' });
 const segmented = {
   '#trendMode button': ['performance', 'rate'].map(mode => new Element('button', { 'data-mode': mode })),
@@ -141,10 +144,11 @@ const E = {
   },
   graphic: { LinearGradient: function () {} }
 };
+const compactMenu = { matches: false, addEventListener(type, listener) { if (type === 'change') this.onChange = listener; } };
 const context = {
   document: documentStub, echarts: E, SAMURAI_DATA: D, SamuraiStats: A, SamuraiRosterStats: R,
   SamuraiYearReviewView: { render() { yearReviewRenders++; }, hide() {} },
-  matchMedia: () => ({ matches: true }), innerWidth: 1400, location: { hash: '' },
+  matchMedia: query => query === '(max-width: 960px)' ? compactMenu : { matches: true }, innerWidth: 1400, location: { hash: '' },
   console, setTimeout, clearTimeout, Blob,
   URL: { createObjectURL(blob) { exportsCreated.push(blob); return 'blob:dashboard-test'; }, revokeObjectURL() {} },
   addEventListener(type, listener) { windowEvents.set(type, listener); }, scrollTo() {}
@@ -170,6 +174,22 @@ for (const id of ['filterYear', 'filterType', 'filterPlayer']) {
   assert.equal(elements.get(id).value, 'all');
   assert.ok(elements.get(id).options.some(o => o.value === 'all'), `${id} retains its all option`);
 }
+
+assert.equal(sectionMenu.open, true, 'Desktop shows the full sidebar menu');
+compactMenu.matches = true;
+compactMenu.onChange();
+assert.equal(sectionMenu.open, false, 'A narrow viewport collapses the section menu');
+sectionMenu.open = true;
+const methodButton = nav.find(button => button.dataset.view === 'method');
+methodButton.click();
+assert.equal(app.state.view, 'method');
+assert.equal(methodButton.attributes['aria-current'], 'page');
+assert.equal(sectionMenu.open, false, 'Choosing a section closes the narrow menu');
+assert.equal(elements.get('main').focusOptions.preventScroll, true, 'Focus moves out of the collapsed menu');
+compactMenu.matches = false;
+compactMenu.onChange();
+assert.equal(sectionMenu.open, true, 'Returning to a wide viewport reopens the sidebar');
+app.go('overview');
 
 // A representative matrix includes every year/type, every player, and empty
 // intersections. Every data route is rendered for each selected filter triple.
@@ -607,7 +627,7 @@ assert.equal(app.state.rareMinTeams,10,'Rare threshold is independent');
 assert.equal(app.state.missMinTeams,30,'Miss threshold is independent');
 change('rareMinTeams','0');change('missMinTeams','0');
 
-// Editing a prepared drill routes back to the existing picker with both IDs.
+// Choosing a category in Focus opens its prepared drill in Training.
 let focusContext, trainingContext, preparedPreset;
 context.SAMURAI_DIFFICULTY = { tournaments: [{ id: 20, trueDL: 6.4 }] };
 context.SamuraiFocusView = { render(options) {
@@ -626,11 +646,7 @@ const preset = { focusKind: 'mistakes', questionIds: [], remediation };
 assert.equal(focusContext.onTrain(preset), true);
 assert.equal(preparedPreset, preset);
 assert.equal(app.state.view, 'training');
-trainingContext.onEditMistakes(remediation);
-assert.equal(app.state.view, 'focus');
-assert.equal(focusContext.editSelection, remediation);
-assert.equal(elements.get('focusMistakesRoot').scrollOptions.block, 'start');
-assert.equal(elements.get('mistakesTournamentPicker').focusOptions.preventScroll, true);
+assert.equal(trainingContext.active, true);
 
 assert.equal(JSON.stringify(savedSnapshot), snapshotBefore, 'Integration fixtures leave the saved snapshot untouched');
 assert.ok(chartOptions > 400);

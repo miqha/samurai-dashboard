@@ -25,22 +25,26 @@
   <aside class="sidebar">
     <a class="brand" href="#overview" aria-label="На главную"><span class="brand-mark">侍</span><span>самурайская<br><b>самоизоляция</b></span></a>
     <div class="workspace-label">КОМАНДНОЕ ДОДЗЁ <span>01</span></div>
-    <nav id="navigation" aria-label="Разделы статистики">
-      <button data-view="overview" class="active"><span class="nav-icon">◫</span> Обзор <span class="nav-short">01</span></button>
-      <button data-view="focus"><span class="nav-icon">✧</span> Фокус команды <span class="nav-short">NEW</span></button>
-      <button data-view="play"><span class="nav-icon">⌁</span> Что сыграть <span class="nav-short">↗</span></button>
-      <button data-view="tournaments"><span class="nav-icon">⚑</span> Турниры <span class="nav-short">02</span></button>
-      <button data-view="questions"><span class="nav-icon">▦</span> Вопросы <span class="nav-short">03</span></button>
-      <button data-view="players"><span class="nav-icon">♧</span> Игроки <span class="nav-short">04</span></button>
-      <button data-view="personal"><span class="nav-icon">◎</span> Моя статистика <span class="nav-short">→</span></button>
-      <button data-view="roster"><span class="nav-icon">◌</span> Размер состава <span class="nav-short">05</span></button>
-      <button data-view="authors"><span class="nav-icon">✎</span> Авторы и редакторы <span class="nav-short">06</span></button>
-      <button data-view="training"><span class="nav-icon">◷</span> Тренировки <span class="nav-short">▶</span></button>
-      <button type="button" data-view="year-review"><span class="nav-icon" aria-hidden="true">✦</span> Итоги года</button>
-    </nav>
-    <div class="sidebar-bottom"><div class="sidebar-note"><span class="tiny-enso"></span><p>Путь команды —<br>в каждом вопросе.</p></div><button class="method-link" data-view="method">ⓘ Как считаем статистику <span>↗</span></button><a href="https://rating.chgk.info/team/100321" target="_blank" rel="noopener">Команда на турнирном сайте ↗</a><div class="snapshot-label" id="snapshotLabel">Снимок данных · загрузка</div></div>
+    <details class="sidebar-navigation" id="sectionMenu" open>
+      <summary>Разделы</summary>
+      <nav id="navigation" aria-label="Разделы статистики">
+        <button type="button" data-view="overview" class="active"><span class="nav-icon" aria-hidden="true">◫</span> Обзор</button>
+        <button type="button" data-view="focus"><span class="nav-icon" aria-hidden="true">✧</span> Фокус команды</button>
+        <button type="button" data-view="play"><span class="nav-icon" aria-hidden="true">⌁</span> Что сыграть</button>
+        <button type="button" data-view="tournaments"><span class="nav-icon" aria-hidden="true">⚑</span> Турниры</button>
+        <button type="button" data-view="questions"><span class="nav-icon" aria-hidden="true">▦</span> Вопросы</button>
+        <button type="button" data-view="players"><span class="nav-icon" aria-hidden="true">♧</span> Игроки</button>
+        <button type="button" data-view="personal"><span class="nav-icon" aria-hidden="true">◎</span> Моя статистика</button>
+        <button type="button" data-view="roster"><span class="nav-icon" aria-hidden="true">◌</span> Размер состава</button>
+        <button type="button" data-view="authors"><span class="nav-icon" aria-hidden="true">✎</span> Авторы и редакторы</button>
+        <button type="button" data-view="training"><span class="nav-icon" aria-hidden="true">◷</span> Тренировки</button>
+        <button type="button" data-view="year-review"><span class="nav-icon" aria-hidden="true">✦</span> Итоги года</button>
+        <button type="button" data-view="method"><span class="nav-icon" aria-hidden="true">ⓘ</span> Методика</button>
+      </nav>
+    </details>
+    <div class="sidebar-bottom"><div class="sidebar-note"><span class="tiny-enso"></span><p>Путь команды —<br>в каждом вопросе.</p></div><a href="https://rating.chgk.info/team/100321" target="_blank" rel="noopener">Команда на турнирном сайте ↗</a><div class="snapshot-label" id="snapshotLabel">Снимок данных · загрузка</div></div>
   </aside>
-  <main id="main">
+  <main id="main" tabindex="-1">
     <header class="topbar"><div class="breadcrumb">Студенческое ЧГК <span>/</span> <b id="breadcrumb">Обзор команды</b></div><div class="top-actions"><span class="live-dot"></span><span>Проверенные данные</span><button class="icon-button" id="exportCsv" title="Скачать турниры выбранного среза в CSV" aria-label="Скачать CSV">↓ <span>Экспорт</span></button><button type="button" id="updateDataButton">↻ Обновить данные</button></div></header>
     <div class="content">
       <section id="dataUpdatePanel" hidden role="status" aria-live="polite">
@@ -79,16 +83,24 @@
           <div class="planner-schedule">
             <div class="planner-modes" id="plannerModes" aria-label="Список турниров"><button data-play-mode="recommended" class="active">Сейчас по уровню</button><button data-play-mode="open">Все открытые окна</button><button data-play-mode="upcoming">Скоро начнутся</button><button data-play-mode="planned">В заявках команды</button></div>
             <div class="planner-date-controls">
-              <label>Дата игры (МСК)<input id="plannerDate" type="text" placeholder="ДД.ММ.ГГГГ" maxlength="10" autocomplete="off" aria-describedby="plannerDateNote"></label>
+              <label>Дата игры (МСК)<input id="plannerDate" type="text" placeholder="ДД.ММ.ГГГГ" maxlength="10" autocomplete="off" aria-describedby="plannerDateHint"></label>
               <button id="plannerCalendarToggle" type="button" aria-expanded="false" aria-controls="plannerDatePicker">Календарь</button>
               <input id="plannerDatePicker" type="date" aria-label="Выбрать дату игры в календаре" hidden>
-              <label>Время МСК (необязательно)<input id="plannerTime" type="time" step="60" aria-describedby="plannerDateNote"></label>
+              <label>Время МСК (необязательно)<input id="plannerTime" type="time" step="60" aria-describedby="plannerTimeHint"></label>
               <button id="plannerDateClear" type="button" hidden>Сбросить дату и время</button>
             </div>
           </div>
-          <p class="planner-date-note" id="plannerDateNote" aria-live="polite"></p>
+          <div class="planner-schedule-feedback">
+            <p class="planner-date-note" id="plannerDateHint">Введите дату в формате ДД.ММ.ГГГГ. Она применяется по Enter или при выходе из поля.</p>
+            <p class="planner-date-note" id="plannerTimeHint">Оставьте время пустым, чтобы увидеть все доступные окна в выбранный день.</p>
+            <p class="planner-date-note planner-date-error" id="plannerScheduleError" aria-live="polite" aria-atomic="true"></p>
+            <p class="planner-date-note" id="plannerDateNote" aria-live="polite"></p>
+          </div>
           <div class="planner-toolbar"><label>Цель<select id="plannerTarget"><option value="balanced">В свой уровень · 30–65%</option><option value="comfort">Комфорт · 45–75%</option><option value="challenge">Тренировка · 20–50%</option></select></label><label>Формат<select id="plannerFormat"><option value="all">Синхрон и асинхрон</option><option value="8">Асинхрон</option><option value="3">Синхрон</option><option value="6">Строго синхронный</option></select></label><label>Объём<select id="plannerLength"><option value="all">Любое число вопросов</option><option value="36">До 36 вопросов</option><option value="60">До 60 вопросов</option></select></label><label>Порядок<select id="plannerSort"><option value="fit">По соответствию уровню</option><option value="end">Раньше заканчиваются</option><option value="start">Раньше начинаются</option></select></label><label class="planner-search">Название<input id="plannerSearch" type="search" placeholder="Найти пакет…"></label></div>
-          <p class="chart-note" id="plannerResultCount"></p>
+          <div class="planner-results-header">
+            <p class="chart-note" id="plannerResultCount" role="status" aria-atomic="true"></p>
+            <button type="button" class="text-button" id="plannerClearFilters" hidden>Сбросить формат, объём и поиск</button>
+          </div>
           <div class="planner-grid" id="plannerCards"></div><div class="planner-load-more"><button class="button" id="plannerMore" hidden>Показать ещё</button></div>
           <div class="notice">В списки входят турниры с известным сроком подачи заявок, на которые ещё можно зарегистрироваться. Наличие площадки в Петербурге, свободных мест, студенческого тарифа и допуск команды нужно подтвердить у организатора.</div>
           <article class="panel calibration-note" id="plannerModelNote"></article>

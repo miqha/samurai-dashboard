@@ -71,7 +71,9 @@ assert.ok(!group('format:duplet').trainingQuestionIds.includes('8'), 'Missing ca
 for (const g of r.categories) {
   assert.equal(g.trainingCount, g.trainingQuestionIds.length);
   assert.deepEqual(g.preset.questionIds, g.trainingQuestionIds);
+  assert.deepEqual(g.preset.categoryQuestionIds, g.trainingQuestionIds, 'Full category matches the default when all package difficulties are already in band');
   assert.ok(!g.trainingQuestionIds.some(id => ['3', '4', '5', '6', '7', '14', '15'].includes(id)), 'Whole played packs, canonical played IDs, linked tournaments, unavailable questions and non-ЧГК excluded');
+  assert.ok(!g.preset.categoryQuestionIds.some(id => ['3', '4', '5', '6', '7', '14', '15'].includes(id)), 'Editing retains every existing exclusion');
 }
 assert.ok(!JSON.stringify(r).includes('СЕКРЕТНО'));
 assert.ok(!JSON.stringify(r).includes('НЕ ДОЛЖНО'));
@@ -89,26 +91,38 @@ const nearBank = { packages: [...bank.packages,
     candidate(24, { packageId: 74 }), candidate(25, { packageId: 75 }), candidate(26, { packageId: 76 }),
     candidate(27, { packageId: 77 }), candidate(28, { packageId: 78 }), candidate(29, { packageId: 79 }),
     candidate(30, { packageId: 81 }), candidate(31, { packageId: 71, classification: { format: 'ordinary', handout: 'without', forms: ['anagram'] } })] };
+const nearSnapshot = JSON.stringify({ nearBank, played });
 const nearReport = (difficulty = difficultyData) => Focus.build({ selected: [old], playedData: played, trainingData: nearBank, difficultyData: difficulty }).mistakes;
 const near = nearReport();
+const fullCategory = ['21', '22', '23', '26', '27', '28', '29', '30'];
 for (const key of ['format:duplet', 'handout:with', 'forms:same_vowels', 'difficulty:accessible']) {
   const c = near.categories.find(c => c.key === key);
   const expected = key === 'difficulty:accessible' ? ['21', '22', '30', '31'] : ['21', '22', '30'];
   assert.deepEqual(c.trainingQuestionIds, expected, 'Inclusive ±0.5, floating-point tolerance, exact category and unknown difficulty exclusion: ' + key);
   assert.equal(c.trainingCount, expected.length, 'Card count already includes the package band');
   assert.deepEqual(c.preset.questionIds, c.trainingQuestionIds);
+  const full = key === 'difficulty:accessible' ? [...fullCategory, '31'] : fullCategory;
+  assert.deepEqual(c.preset.categoryQuestionIds, full, 'Editing can reach known package difficulties outside the default band, without changing category');
+  assert.deepEqual(Focus.mistakesCategoryQuestionIds(nearBank, played, key), full, 'Legacy preset recovery uses the same complete category pool');
 }
 assert.deepEqual(near.categories.find(c => c.key === 'forms:anagram').trainingQuestionIds, ['31'], 'Nearby difficulty never broadens the requested category');
+assert.deepEqual(Focus.mistakesCategoryQuestionIds(nearBank, played, 'forms:anagram'), ['31']);
+for (const key of [null, '', 'not-a-category', 'forms:missing', 'authors:1', 'difficulty:unknown', 'format:constructor']) {
+  assert.deepEqual(Focus.mistakesCategoryQuestionIds(nearBank, played, key), [], 'Invalid migration category fails closed');
+}
+assert.deepEqual(Focus.mistakesCategoryQuestionIds(undefined, undefined, 'format:duplet'), []);
 const zero = nearReport({ tournaments: [{ id: String(old.id), trueDL: 0, difficultyForecast: 9 }] });
 const zeroCategory = zero.categories.find(c => c.key === 'format:duplet');
 assert.equal(zero.tournament.trueDL, 0);
 assert.equal(zeroCategory.preset.remediation.trueDL, 0, 'Zero survives the transition payload');
 assert.deepEqual(zeroCategory.trainingQuestionIds, ['27', '28'], 'TrueDL=0 admits only known packages from 0 to 0.5');
+assert.deepEqual(zeroCategory.preset.categoryQuestionIds, fullCategory, 'Editing a zero-difficulty preset can reach the same complete category');
 for (const value of [undefined, null, '9', true, false, NaN, Infinity, -1, 10.1]) {
   const unavailable = nearReport({ tournaments: [{ id: old.id, trueDL: value, difficultyForecast: 9 }] });
   assert.equal(unavailable.tournament.trueDL, null);
   assert.ok(unavailable.categories.every(c => c.preset.remediation.trueDL === null && c.trainingCount === 0 && c.preset.questionIds.length === 0), 'Unknown/invalid trueDL fails closed; forecast is not substituted');
   assert.ok(unavailable.categories.every(c => c.trainingExplanation.includes('Фактический trueDL сыгранного турнира отсутствует')));
+  assert.deepEqual(unavailable.categories.find(c => c.key === 'format:duplet').preset.categoryQuestionIds, fullCategory, 'Unknown source DL keeps the full category available for an explicit manual range');
 }
 const missingDifficulty = Focus.build({ selected: [old], playedData: played, trainingData: nearBank }).mistakes;
 assert.ok(missingDifficulty.categories.every(c => c.preset.remediation.trueDL === null && c.trainingCount === 0));
@@ -116,6 +130,7 @@ for (const difficulty of [{ tournaments: [{ id: 200, trueDL: 9 }] },
   { tournaments: [{ id: old.id, trueDL: 9 }, { id: String(old.id), trueDL: 8 }] }]) {
   assert.ok(nearReport(difficulty).categories.every(c => c.preset.remediation.trueDL === null && c.trainingCount === 0), 'Unrelated or conflicting tournament metadata fails closed');
 }
+assert.equal(JSON.stringify({ nearBank, played }), nearSnapshot, 'Default/full category generation and legacy recovery do not mutate inputs');
 
 // Filters determine the eligible last game; do not reach outside the slice.
 assert.equal(Focus.build({ selected: [latest], playedData: played, trainingData: bank }).mistakes.available, false);
@@ -131,7 +146,7 @@ assert.equal(Focus.build({ selected: [old], playedData: ambiguous }).mistakes.to
 const forged = { ...played, questions: played.questions.map(q => ({ ...q, sourceUrl: 'https://example.com/' })) };
 assert.equal(Focus.build({ selected: [old], playedData: forged }).mistakes.tournament, null);
 const noBank = Focus.build({ selected: [old], playedData: played }).mistakes;
-assert.ok(noBank.categories.every(g => g.trainingCount === 0 && g.preset.questionIds.length === 0), 'Unavailable strict training remains unavailable');
+assert.ok(noBank.categories.every(g => g.trainingCount === 0 && g.preset.questionIds.length === 0 && g.preset.categoryQuestionIds.length === 0), 'Unavailable strict training remains unavailable');
 
 // Equal-question weights are retained despite different opponent sample sizes.
 const weighted = { ...old, totalQuestions: 2, questionQty: [2], mask: '10', canceledQuestions: [], fieldCounts: [30, 300], fieldSuccesses: [18, 270], fieldRates: [.6, .9] };
@@ -220,6 +235,13 @@ assert.ok(actual.categories.some(c => c.trainingCount > 0), 'Real metadata yield
 for (const report of Object.values(actual.reports)) for (const category of report.categories) {
   assert.equal(category.trainingCount, new Set(category.trainingQuestionIds).size);
   assert.equal(category.preset.remediation.trueDL, report.tournament.trueDL);
+  assert.ok(category.preset.questionIds.every(id => category.preset.categoryQuestionIds.includes(id)), 'The default is a subset of the full category');
+  for (const id of category.preset.categoryQuestionIds) {
+    const q = actualPool.get(id);
+    assert.ok(q && typeof q.package.trueDl === 'number' && q.package.trueDl >= 0 && q.package.trueDl <= 10, 'Full category includes only known valid package trueDL');
+    if (category.dimension === 'forms') assert.ok(q.classification.forms.includes(category.id));
+    if (['format', 'handout'].includes(category.dimension)) assert.equal(q.classification[category.dimension], category.id);
+  }
   for (const id of category.trainingQuestionIds) {
     const q = actualPool.get(id);
     assert.ok(q && typeof q.package.trueDl === 'number' && Math.abs(q.package.trueDl - report.tournament.trueDL) <= .5 + 1e-10, 'Advertised IDs retain the band after C.questions normalization');

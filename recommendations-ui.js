@@ -5,6 +5,7 @@
   if(!R||!D||!H)return;
   const $=s=>document.querySelector(s), esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   const finite=v=>typeof v==='number'&&Number.isFinite(v);
+  const setText=(id,text)=>{const node=$('#'+id);if(node.textContent!==text)node.textContent=text;};
   const n=(v,d=0)=>finite(v)?v.toLocaleString('ru-RU',{maximumFractionDigits:d,minimumFractionDigits:d}):'—';
   const pct=v=>finite(v)?n(v*100,0)+'%':'—';
   const dt=(value,time=true)=>value?new Date(value).toLocaleString('ru-RU',{day:'2-digit',month:'2-digit',year:'numeric',...(time?{hour:'2-digit',minute:'2-digit'}:{}),timeZone:'Europe/Moscow'}):'не указан';
@@ -42,11 +43,15 @@
     if(result.playTimePast)return {field:'time',message:'Это время уже прошло по Москве. Выберите более позднее время или очистите поле времени.'};
     return null;
   }
-  function pool(result,issue){if(issue)return [];
-    let rows=result.playDay?result.onDate:state.mode==='recommended'?result.suggested:state.mode==='open'?result.active:state.mode==='upcoming'?result.upcoming:result.planned;
-    rows=rows.filter(t=>(state.format==='all'||typeId(t)===state.format)&&(state.length==='all'||(finite(t.totalQuestions)&&t.totalQuestions<=Number(state.length)))&&String(t.name||'').toLocaleLowerCase('ru').includes(state.search.toLocaleLowerCase('ru')));
-    if(!result.playDay&&state.mode==='recommended')rows=rows.filter(t=>!t.availability.downloadClosed&&!t.knownIntersection&&!t.possibleDuplicate);
-    return [...rows].sort((a,b)=>state.sort==='end'?Date.parse(a.dateEnd)-Date.parse(b.dateEnd):state.sort==='start'?Date.parse(a.dateStart)-Date.parse(b.dateStart):(b.score-a.score)||(Date.parse(a.dateEnd)-Date.parse(b.dateEnd)));
+  function candidatePool(result){
+    if(result.playDay)return result.onDate;
+    if(state.mode==='recommended')return result.suggested.filter(t=>!t.availability.downloadClosed&&!t.knownIntersection&&!t.possibleDuplicate);
+    return state.mode==='open'?result.active:state.mode==='upcoming'?result.upcoming:result.planned;
+  }
+  function filterPool(candidates){
+    const query=state.search.toLocaleLowerCase('ru');
+    return candidates.filter(t=>(state.format==='all'||typeId(t)===state.format)&&(state.length==='all'||(finite(t.totalQuestions)&&t.totalQuestions<=Number(state.length)))&&String(t.name||'').toLocaleLowerCase('ru').includes(query))
+      .sort((a,b)=>state.sort==='end'?Date.parse(a.dateEnd)-Date.parse(b.dateEnd):state.sort==='start'?Date.parse(a.dateStart)-Date.parse(b.dateStart):(b.score-a.score)||(Date.parse(a.dateEnd)-Date.parse(b.dateEnd)));
   }
   function freshness(){
     const age=catalog.fetchedAt?(Date.now()-Date.parse(catalog.fetchedAt))/3600000:Infinity;
@@ -87,26 +92,38 @@
     if(!$('#plannerCards'))return;
     const now=Date.now();
     lastRank=rank(now);
-    const result=lastRank,day=result.playDay,issue=selectionIssue(result),rows=pool(result,issue),rec=result.suggested.filter(t=>!t.availability.downloadClosed&&!t.knownIntersection&&!t.possibleDuplicate);
+    const result=lastRank,day=result.playDay,issue=selectionIssue(result),rec=result.suggested.filter(t=>!t.availability.downloadClosed&&!t.knownIntersection&&!t.possibleDuplicate);
+    const candidates=issue?[]:candidatePool(result),rows=filterPool(candidates);
     const picker=$('#plannerDatePicker'),today=R.moscowDate(now);
     if(picker.min!==today)picker.min=today;
-    $('#plannerDate').setAttribute('aria-invalid',String(issue?.field==='date'));
-    $('#plannerTime').setAttribute('aria-invalid',String(issue?.field==='time'));
+    for (const [field,id,hint] of [['date','plannerDate','plannerDateHint'],['time','plannerTime','plannerTimeHint']]) {
+      const input=$('#'+id), invalid=issue?.field===field;
+      input.setAttribute('aria-invalid',String(invalid));
+      input.setAttribute('aria-describedby',invalid?`${hint} plannerScheduleError`:hint);
+    }
+    setText('plannerScheduleError',issue?.message||'');
     updateDateReset();
     const horizon=catalog.query?.['dateStart[before]'];
     const beyondHorizon=day&&/^\d{4}-\d{2}-\d{2}$/.test(horizon)&&day.date>horizon;
-    const dateNote=issue?.message||(beyondHorizon?`Выбранная дата за пределами горизонта каталога (${dateLabel(horizon)}). Список может быть неполным.`
-      :result.playTime?'Показаны турниры, окно отыгрыша которых открыто в выбранное время по Москве. Проверьте расписание площадки.'
-      :day?'Показаны турниры, окно отыгрыша которых хотя бы частично открыто в выбранный день по Москве. Проверьте расписание площадки.':'');
-    if($('#plannerDateNote').textContent!==dateNote)$('#plannerDateNote').textContent=dateNote;
+    const dateNote=issue?'':beyondHorizon?`Выбранная дата за пределами горизонта каталога (${dateLabel(horizon)}). Список может быть неполным.`
+      :day&&rows.length?'Проверьте расписание выбранной площадки.':'';
+    setText('plannerDateNote',dateNote);
     $('#plannerClock').textContent=moscowClock();$('#periodLabel').textContent='Москва · '+dt(new Date(),false);freshness();
     const fields=[['Сейчас по уровню',n(rec.length),'Исключены известные повторы'],['Открытых новых окон',n(result.active.length),'Синхроны и асинхроны'],['Скоро начнутся',n(result.upcoming.length),'В пределах загруженных 90 дней'],['Взятие в последних играх',pct(model.recentTakeRate),`${model.recentGames} опубликованные игры`]];
     $('#plannerKpis').innerHTML=fields.map(([label,value,note])=>`<div class="mini-kpi"><span>${label}</span><b>${value}</b><small>${note}</small></div>`).join('');
     const modes={recommended:'Подходящие пакеты с текущим окном',open:'Все новые открытые окна, включая сложные и без оценки',upcoming:'Пакеты с будущим началом отыгрыша',planned:'Пакеты, уже встречающиеся в регистрациях команды'};
     const heading=day?`Турниры на ${dateLabel(day.date)}${result.playTime?' в '+result.playTime:''}`:modes[state.mode];
-    $('#plannerResultCount').textContent=issue?'':`${heading}: ${rows.length}. Показано ${Math.min(state.limit,rows.length)}. Все даты — по Москве.`;
-    const emptyHint=day?'Попробуйте другое время, дату или измените фильтры формата, объёма и названия.':'Измените цель, формат или объём. Посмотрите «Все открытые окна» либо «Скоро начнутся». Отсутствие данных о сложности не означает, что пакет не подходит.';
-    $('#plannerCards').innerHTML=issue?'':rows.length?rows.slice(0,state.limit).map(t=>card(t,day,result.playAt)).join(''):`<div class="planner-empty"><h3>Под этот срез турниров не нашлось</h3><p>${emptyHint}</p></div>`;
+    const resultCount=rows.length>state.limit?`${rows.length} · показано ${state.limit}`:String(rows.length);
+    setText('plannerResultCount',issue?'':`${heading}: ${resultCount}. Все даты — по Москве.`);
+    const filteredOut=candidates.length>0&&rows.length===0;
+    $('#plannerClearFilters').hidden=!filteredOut;
+    const emptyTitle=filteredOut?'По этим фильтрам турниров не нашлось'
+      :result.playTime?'Нет доступных турниров в выбранное время'
+      :day?'Нет доступных турниров на выбранную дату':'В этом списке пока нет турниров';
+    const emptyHint=filteredOut?'Сбросьте фильтры или измените формат, объём или название.'
+      :day?(result.playTime?'Выберите другое время или очистите его, чтобы посмотреть весь день.':'Выберите другую дату.')
+      :state.mode==='recommended'?'Измените цель или откройте «Все открытые окна».':'Попробуйте другой список или выберите дату игры.';
+    $('#plannerCards').innerHTML=issue?'':rows.length?rows.slice(0,state.limit).map(t=>card(t,day,result.playAt)).join(''):`<div class="planner-empty"><h3>${emptyTitle}</h3><p>${emptyHint}</p></div>`;
     $('#plannerMore').hidden=rows.length<=state.limit;const pager=$('#plannerMore').parentElement;if(pager)pager.hidden=rows.length<=state.limit;
     document.querySelectorAll('#plannerModes button').forEach(b=>{const active=!day&&!issue&&b.dataset.playMode===state.mode;b.classList.toggle('active',active);b.setAttribute('aria-pressed',String(active));});
     const fit = model.models.trueDL;
@@ -125,7 +142,7 @@
   }
   function renderHistory(history){drawHistory(history,'questionDifficultyChart','questionDlCoverage');}
   function exportCsv(){
-    const result=rank(),rows=pool(result,selectionIssue(result)),header=['ID','Турнир','Формат','Начало','Окончание','Заявки до','Вопросов','Источник сложности','Сложность','Ориентир взятия %','Ориентир взятых','Ссылка','Каталог проверен'];
+    const result=rank(),rows=selectionIssue(result)?[]:filterPool(candidatePool(result)),header=['ID','Турнир','Формат','Начало','Окончание','Заявки до','Вопросов','Источник сложности','Сложность','Ориентир взятия %','Ориентир взятых','Ссылка','Каталог проверен'];
     const values=rows.map(t=>[t.id,t.name,typeName(t),t.dateStart,t.dateEnd,t.dateRequestsAllowedTo,t.totalQuestions,t.difficulty.label,t.difficulty.value,finite(t.predictedTakeRate)?Math.round(t.predictedTakeRate*1000)/10:null,finite(t.expectedTaken)?Math.round(t.expectedTaken*10)/10:null,t.ratingUrl,catalog.fetchedAt]);
     const cell=v=>{let value=String(v??'');if(typeof v==='string'&&/^[=+@\t\r]|^-(?!\d)/.test(value))value="'"+value;return '"'+value.replace(/"/g,'""')+'"';};
     const suffix=state.playDate?'date-'+state.playDate+(result.playTime?'-'+result.playTime.replace(':',''):''):state.mode+'-'+new Date().toISOString().slice(0,10);
@@ -261,6 +278,14 @@
     if(catalog._registrationTraining)window.SamuraiTrainingView?.setRegistrationData(catalog._registrationTraining);
     bindScheduleFilters();
     [['plannerTarget','target'],['plannerFormat','format'],['plannerLength','length'],['plannerSort','sort']].forEach(([id,key])=>$('#'+id).addEventListener('change',ev=>{state[key]=ev.target.value;state.limit=12;render();}));
+    $('#plannerClearFilters').addEventListener('click',()=>{
+      state.format=$('#plannerFormat').value='all';
+      state.length=$('#plannerLength').value='all';
+      state.search=$('#plannerSearch').value='';
+      state.limit=12;
+      render();
+      $('#plannerSearch').focus();
+    });
     $('#plannerSearch').addEventListener('input',ev=>{state.search=ev.target.value;state.limit=12;render();});$('#plannerMore').addEventListener('click',()=>{state.limit+=12;render();});$('#plannerRefresh').addEventListener('click',()=>refresh(true));
     window.addEventListener('resize',()=>charts.forEach(c=>c.resize()));
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){repaint();scheduleBoundary();checkWhenNeeded();}});

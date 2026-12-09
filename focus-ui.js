@@ -88,10 +88,10 @@
     const Core = root.SamuraiFocusCore;
     if (!Core?.build) { mount.innerHTML = '<div class="notice">Не удалось загрузить расчёты фокуса команды.</div>'; return; }
     const stats = Core.build({ selected: context.selected, playedData: context.playedData, trainingData: context.trainingData, difficultyData: context.difficultyData });
-    const refresh = () => render({ ...context, editSelection: null });
+    const refresh = () => render(context);
     state.trainMessage = '';
     mount.innerHTML = markup(stats, state);
-    root.SamuraiMistakesView?.render({ mount: mount.querySelector('#focusMistakesRoot'), data: stats.mistakes, editSelection: context.editSelection, onTrain: context.onTrain, openTournament: context.openTournament });
+    root.SamuraiMistakesView?.render({ mount: mount.querySelector('#focusMistakesRoot'), data: stats.mistakes, onTrain: context.onTrain, openTournament: context.openTournament });
     mount.querySelectorAll('[data-focus-band]').forEach(button => button.onclick = () => { state.band = button.dataset.focusBand; refresh(); });
     mount.querySelectorAll('[data-focus-dimension]').forEach(button => button.onclick = () => { state.dimension = button.dataset.focusDimension; state.category = ''; state.allMisses = false; state.trainMessage = ''; refresh(); });
     mount.querySelectorAll('[data-focus-category]').forEach(button => button.onclick = () => { state.category = button.dataset.focusCategory; state.allMisses = false; state.trainMessage = ''; refresh(); });
