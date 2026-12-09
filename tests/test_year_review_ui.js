@@ -67,15 +67,47 @@ assert.deepEqual(archiveIds(), ids(evenRoster));
 const month = Number(evenRoster[0].date.slice(5, 7));
 element('yearReviewMonth').onchange({target: {value: month}});
 assert.deepEqual(archiveIds(), ids(evenRoster.filter(game => Number(game.date.slice(5, 7)) === month)));
-const topicsChart = charts.get('yearTopicsChart');
-assert.ok(topicsChart);
-const topicName = topicsChart.option.yAxis.data[0];
-const topic = player.topics.find(row => row.label === topicName);
-topicsChart.click({seriesIndex: 1, dataIndex: 0});
-assert.deepEqual(archiveIds(), topic.without.tournamentIds.map(String).sort());
-assert.match(element('yearArchiveCount').textContent, /без игрока/);
+const hasComparableTopics = player.topics.some(row => row.eligible && Number.isFinite(row.effect));
+assert.equal(charts.has('yearTopicsChart'), hasComparableTopics);
+if (!hasComparableTopics) assert.match(element('yearReviewContent').innerHTML, /Для сравнения не набралось достаточно вопросов/);
 assert.ok(element('yearReviewContent').innerHTML.includes('year-graphic--comparison'));
 assert.ok(charts.has('yearDifficultyChart') && charts.has('yearPerformanceChart') && charts.has('yearPartnersChart'));
 choose('');
 assert.deepEqual(archiveIds(), ids(data.team.timeline), 'Switching profiles clears all drilldowns');
-console.log('year review UI: roster counts, exact archive drilldowns, fixed tooltip denominator, month filtering, and infographic charts verified');
+
+// Test the topic drilldown with sufficient support on both sides, independent
+// of the changing publication snapshot and the classifier's vocabulary.
+const fixturePlayer = { id: 'fixture-player', name: 'Игрок А' };
+const fixturePartner = { id: 'fixture-partner', name: 'Игрок Б' };
+const fixtureGames = Array.from({ length: 13 }, (_, index) => {
+  const present = index < 10;
+  return { id: index + 1, name: `Турнир ${index + 1}`, date: `2026-03-${String(index + 1).padStart(2, '0')}T12:00:00Z`,
+    included: true, resultsAvailable: true, players: present ? [fixturePlayer, fixturePartner] : [fixturePartner],
+    mask: present ? '1110' : '1000', score: present ? 3 : 1, totalQuestions: 4, questionQty: [4],
+    fieldCounts: [30, 30, 30, 30], fieldSuccesses: [15, 15, 15, 15], fieldSize: 31,
+    rating: { b: 500 + index }, type: 8, typeName: 'Асинхрон' };
+});
+const taggedWith = fixtureGames.slice(0, 3), taggedWithout = fixtureGames.slice(10);
+const fixtureTopics = {
+  taxonomy: [{ id: 'history', label: 'История' }],
+  played: Object.fromEntries([...taggedWith, ...taggedWithout].flatMap(game => Array.from({ length: game.totalQuestions }, (_, index) => {
+    const number = index + 1;
+    return [`${game.id}:${number}`, { status: 'tagged', tags: ['history'], tournamentId: game.id, number }];
+  })))
+};
+window.SAMURAI_DATA = { tournaments: fixtureGames };
+window.SAMURAI_TOPICS = fixtureTopics;
+window.SamuraiYearReviewView.render();
+choose(fixturePlayer.id);
+const topicsChart = charts.get('yearTopicsChart');
+assert.ok(topicsChart, 'Three tournaments and twelve questions per side support a comparison');
+assert.deepEqual(Array.from(topicsChart.option.yAxis.data), ['История']);
+topicsChart.click({seriesIndex: 0, dataIndex: 0});
+assert.deepEqual(archiveIds(), ids(taggedWith));
+assert.match(element('yearArchiveCount').textContent, /История · с игроком/);
+topicsChart.click({seriesIndex: 1, dataIndex: 0});
+assert.deepEqual(archiveIds(), ids(taggedWithout));
+assert.match(element('yearArchiveCount').textContent, /История · без игрока/);
+choose('');
+assert.deepEqual(archiveIds(), ids(fixtureGames), 'Switching profiles clears a topic drilldown');
+console.log('year review UI: roster counts, archive drilldowns, topic coverage and both topic series, fixed tooltip denominator, month filtering, and infographic charts verified');

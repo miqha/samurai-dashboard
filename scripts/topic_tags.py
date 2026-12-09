@@ -1,16 +1,14 @@
 """Reproducible multi-label thematic annotation of this dashboard's questions.
 
-The classifier is deliberately offline and auditable: curated subject markers,
-named entities and contextual phrases, not a claim of human/LLM annotation.
-Only question, answer and comment text enter it. Rare child subjects can still
-support their broader parent, but no unspecified catch-all tag is invented.
+Rank the requested fact and solution clues before contextual evidence.
+The rules run offline and leave a question untagged when no candidate fits.
 """
 
 from html import unescape
 import re
 import unicodedata
 
-VERSION = "topics-2026-11-26-v1"
+VERSION = "topics-2026-12-09-v4"
 
 
 def topic(identifier, label, patterns, parent=None, group=None):
@@ -127,6 +125,25 @@ assert len(TAXONOMY) == 100
 assert len({row["id"] for row in TAXONOMY}) == 100
 
 
+# A small lexicon of distinctive concepts and relations that can carry a clue.
+# General-purpose nouns like «цвет» and «название» do not belong in this list.
+_EXTRA_MARKERS = {
+    "music": r"хор(?:а|е|у|ом|ы|ов|ам|ами|ах)?\b|хоров\w*|консерватори\w*|музыкант\w*|певц\w*|нот(?:а|ы|е|у|ой|ам|ами|ах)?\b|диатоническ\w*|акомпанемент\w*|рапсоди\w*",
+    "cinema": r"кинематограф\w*|звуков\w* эффект\w* для фильм\w*|киносъем\w*",
+    "language": r"сольресоль\b|искусственн\w* язык\w*|жестов\w* язык\w*|диакрит\w*|тильд\w*|орфограф\w*|пунктуаци\w*|транскри[бп]\w*",
+    "physics": r"спектр\w* излучени\w*|длин\w* волн\w*|коротковолн\w*|инфракрасн\w*|ультрафиолет\w*|астрофизик\w*|счетчик\w* ге[йи]гер\w*|радиаци\w*|плотност\w*|температур\w* кипени\w*|преломлени\w* свет\w*|светов\w* скорост\w*",
+    "technology": r"шагомер\w*|водопровод\w*|сантехник\w*|датчик\w*|детектор\w*|принтер\w*|сканер\w*|ксерокс\w*",
+    "children_literature": r"любознательн\w* джордж\w*",
+    "rulers": r"герцогств\w*|графск\w* титул\w*|бурбон\w*",
+    "videogames": r"геймпад\w*|team fortress|внутриигров\w*|игров\w* движок\w*|игров\w* персонаж\w*",
+    "sport": r"олимпиад\w*|легкоатлет\w*|атлет\w*|сборн\w* по \w+|чемпионск\w* титул\w*|"
+             r"миров\w* рекорд\w*|олимпийск\w* медал\w*|кубок мира|турнир\w* сетк\w*|матч[аиуе]\w*",
+}
+for _row in TAXONOMY:
+    if extra := _EXTRA_MARKERS.get(_row["id"]):
+        _row["patterns"] += "|" + extra
+
+
 def normalize(value):
     text = unescape(str(value or ""))
     text = re.sub(r"<[^>]*>", " ", text)
@@ -141,6 +158,20 @@ def normalize(value):
 _PATTERNS = {row["id"]: re.compile(r"(?<![\w])(?:" + row["patterns"] + r")(?![\w])", re.I)
              for row in TAXONOMY}
 _BY_ID = {row["id"]: row for row in TAXONOMY}
+
+
+def _ancestors(identifier):
+    parent = _BY_ID[identifier]["parent"]
+    while parent is not None:
+        yield parent
+        parent = _BY_ID[parent]["parent"]
+
+
+_PATHS = {identifier: tuple(_ancestors(identifier)) for identifier in _BY_ID}
+_FAMILIES = {identifier: path[-1] if path else identifier for identifier, path in _PATHS.items()}
+_MIN_PRIMARY = 3
+_MIN_SECONDARY = 5
+_MIN_THIRD = 10
 
 
 def _alternatives(pattern):
@@ -199,6 +230,8 @@ def _context_accepts(identifier, content, match):
                     or re.match(r"\s*[«\"]", after))
     if identifier == "cinema" and marker.startswith("оскар"):
         return not re.match(r"\s+(?:уайльд|шиндлер|ниемейер|кокошк|де ла рент)", after)
+    if identifier in {"cinema", "directors"} and marker.startswith("хичкок"):
+        return not re.search(r"\b(?:рассказ\w*|книг\w*|сборник\w*)\s+(?:\w+\s+)?$", before)
     if identifier == "painting" and marker.startswith("картин"):
         return not re.match(r"\s+(?:мир\w*|событи\w*|происходящ\w*|болезн\w*|заболеван\w*|дня\b)", after)
     if identifier == "painting" and marker.startswith("шагал"):
@@ -217,15 +250,29 @@ def _context_accepts(identifier, content, match):
         return not marker.startswith(("ученик", "учениц", "ученич", "учени", "учень"))
     if identifier == "military" and marker.startswith("арм"):
         return marker.startswith(("арми", "армей")) and not marker.startswith(("армян", "армен", "армат"))
+    if identifier == "military" and marker.startswith("меч"):
+        return bool(re.fullmatch(r"меч(?:а|у|ом|е|и|ей|ам|ами|ах|ник\w*)?", marker))
+    if identifier == "food" and marker.startswith("рецепт"):
+        return bool(re.fullmatch(r"рецепт(?:а|у|ом|е|ы|ов|ам|ами|ах)?", marker))
+    if identifier == "countries_cities" and marker.startswith("республик"):
+        return not marker.startswith("республикан")
+    if identifier == "christianity" and marker.startswith("апостольск"):
+        return not re.match(r"\s+скатерт\w*", after)
     if identifier == "education" and marker.startswith("образован"):
         return bool(re.search(r"(?:получ\w*|систем\w*|сфер\w*|высш\w*|средн\w*|начальн\w*|министерств\w*|школьн\w*|профессиональн\w*)\s+$", before)
                     or re.match(r"\s+(?:в школ|в университет|дет|молодеж|студент|школьник)", after))
-    if identifier == "animals" and marker == "лев":
-        return not re.match(r"\s+(?:толстой|толстого|толстому|троцкий|троцкого|ланд[а]у|я[шс]ин|л[еэ]щенко|николаевич)", after)
+    if identifier == "animals" and marker in {"лев", "льва", "льву", "львом", "льве"}:
+        return not re.match(r"\s+(?:толст|троцк|ланд[а]у|я[шс]ин|л[еэ]щенко|николаевич|давидович)", after)
+    if identifier == "animals" and re.search(r"\bсозвезди\w*\s+[«\"]?(?:\w+\s+)?$", before):
+        return False
     if identifier == "animals" and marker.startswith("черепах"):
         return not re.match(r"[ -]*ниндз\w*", after)
     if identifier == "animals" and marker.startswith("паразит"):
         return not re.search(r"(?:фильм\w*|кинокартин\w*)\s*[«\"]?\s*$", before)
+    if identifier == "animals" and marker.startswith("звер"):
+        return bool(re.fullmatch(r"звер(?:ь|я|ю|ем|е|и|ей|ям|ями|ях)", marker))
+    if identifier == "computers" and marker.startswith("компьютерн"):
+        return not re.match(r"\s+игр\w*", after)
     if identifier == "law" and marker.startswith("закон"):
         return not re.match(r"\s+(?:ньютон\w*|ома\b|мерфи\b|мура\b|архимед\w*|гравитац\w*|природ\w*|сохранени\w*|бойл\w*|мендел\w*|джоул\w*|кеплер\w*|фараде\w*|паркинсон\w*)", after)
     if identifier == "alcohol" and marker.startswith("джин"):
@@ -259,43 +306,341 @@ def _context_accepts(identifier, content, match):
     return True
 
 
-def classify(question, allowed=None):
-    """Return multi-label evidence. Parent rollup also works after rare-tag pruning.
+# Vocabulary that sets the scene but cannot identify a subject by itself.
+_WEAK = {identifier: re.compile(pattern) for identifier, pattern in {
+    "literature": r"книг\w*|читател\w*|издател\w*|рассказ\w*",
+    "cinema": r"сценари\w*|матриц\w*",
+    "actors": r"актерск\w*",
+    "visual_arts": r"п[еэ]рформанс\w*",
+    "painting": r"полотн\w*",
+    "sculpture": r"памятник\w*|монумент\w*|бюст\w*",
+    "architecture": r"строительств\w*|фасад\w*",
+    "photography": r"фотограф\w*|фотосним\w*",
+    "design": r"эмблем\w*|реклам\w*|плакат\w*|слоган\w*",
+    "fashion": r"одежд\w*|костюм\w*|плать\w*|каблук\w*",
+    "music": r"скрип\w*|альбом\w*|пластинк\w*|концерт\w*|нот(?:а|ы|е|у|ой|ам|ами|ах)?\b|барабанн\w*",
+    "history": r"историческ\w*|историк\w*|древн\w*|возрожден\w*",
+    "ussr": r"советск\w*",
+    "rulers": r"корол\w*|цар\w*|династи\w*",
+    "military": r"военн\w*|воин\w*|арм\w*|генерал\w*|оруж\w*|битв\w*",
+    "geography": r"остров\w*|рек\w*|озер\w*|вершин\w*",
+    "countries_cities": r"город\w*|стран\w*|област\w*|деревн\w*|государств\w*|провинц\w*",
+    "travel": r"путешеств\w*|турист\w*",
+    "nature": r"природ\w*|ландшафт\w*|цвет\w*",
+    "plants": r"семен\w*|роз\w*|цвет\w*|лили\w*|дерев\w*",
+    "weather": r"атмосфер\w*|осадк\w*|климат\w*",
+    "science": r"научн\w*|наук\w*|учен\w*|исследовател\w*|эксперимент\w*|лаборатор\w*|академик\w*|профессор\w*",
+    "physics": r"оптическ\w*|электрическ\w*",
+    "chemistry": r"синтез\w*",
+    "medicine": r"доктор\w*|врач\w*|лечени\w*|болезн\w*|заболеван\w*",
+    "technology": r"технолог\w*|техническ\w*|устройств\w*|механическ\w*|производств\w*",
+    "transport": r"машин\w*|поезд\w*|пешеход\w*",
+    "aviation": r"пилот\w*|аэропорт\w*",
+    "naval": r"корабл\w*|парус\w*",
+    "internet": r"онлайн\w*|блог\w*|википеди\w*|wikipedia|сайт\w*",
+    "sport": r"соревнован\w*|чемпион\w*|тренер\w*|спортсмен\w*",
+    "religion": r"свят\w*|священн\w*",
+    "jokes": r"шутк\w*|шутил\w*|шутлив\w*|шутят\w*|шутит\w*|остроум\w*|юмористическ\w*|пароди\w*|каламбур\w*|комикс\w*",
+    "language": r"перев[ое][дл]\w*|по[ -]английски|\w+ язык\w*",
+    "economics": r"ден\w*|рын\w*|акци\w*",
+    "business": r"компани\w*|фирм\w*|предприяти\w*|прода\w*|магазин\w*|покупател\w*",
+    "education": r"студент\w*|школ\w*|университет\w*|учебник\w*|лекци\w*",
+    "relationships": r"родственн\w*|романтическ\w*|любовн\w*|семейн\w*",
+}.items()}
 
-    ``allowed`` changes only the output vocabulary, never the initial semantic
-    markers: a rare child still confirms a frequent parent, but never a sibling.
+_SENTENCES = re.compile(r"[.!?…]+(?:[»”\"])?(?:\s+|$)|[;\n]+")
+_SOURCE = re.compile(
+    r"(?:^|(?<=,)|(?<=;))\s*(?:по (?:словам|мнению|версии)|согласно|как (?:пишет|сказал\w*|отметил\w*|рассказал\w*)|"
+    r"в (?:одном\s+)?(?:интервью|статье|газете|журнале|блоге|посте)|на (?:сайте|форуме|страницах))\b[^,:;!?]{0,100}[,:]"
+)
+_QUOTE = re.compile(r"(?:^|(?<=,))\s*[^,;!?«»]{1,115}?\b(?:говорил\w*|говорит|сказал\w*|пишет|написал\w*|"
+                    r"вспомина\w*|вспомнил\w*|рассказыва\w*|отметил\w*|в шутку\s+жалует\w*)\s*(?:[:,]|\bчто\b)")
+_TAIL = re.compile(r"^\s*(?:источники?|список источников|остальные источники|см\. также|бонус|постскриптум)\s*[:,.]|https?://")
+_COMMENT_ASIDE = re.compile(r"^\s*(?:для справки|к слову|кстати)\s*[:,.]")
+_ASK = re.compile(
+    r"\b(?:назовите|напишите|заполните|укажите|определите|угадайте|восстановите|"
+    r"как(?:ой|ая|ое|ую|ого|ому|ом|ие|их|им|ими)|чей|чь(?:я|е|ю|и|их|им|ими|его|ей|ем|ему)|"
+    r"котор\w*\s+из)\b(?!-(?:то|нибудь|либо)\b)"
+)
+_FORM_ONLY = re.compile(
+    r"(\b(?:ответьте|напишите|назовите|укажите|дайте ответ|закончите|восстановите|заполните)\b[^.!?;:]{0,60}?)"
+    r"\s+(?:на\s+\w+\s+языке|по[ -]\w+ски|"
+    r"(?:одним|двумя|тремя|четырьмя) словами?|из (?:двух|трех|четырех) слов|буквами)\b"
+    r"(?:,\s*(?:начина\w*|заканчива\w*|в котор\w*|с котор\w*).*)?"
+)
+_EXPLAINS = re.compile(r"(?:^это\b|\s[—–]\s|\b(?:называ\w*|означа\w*|имеется в виду|речь идет|"
+                       r"отрывок про|в честь|получил\w* название|отсюда|отсыл\w*|намека\w*|"
+                       r"основан\w* на|использован\w* в|дало название)\b)")
+_LINK = re.compile(r"\b(?:геро\w+|персонаж\w*|сыграл\w*|по сюжет\w*|саундтрек\w*|партитур\w*|"
+                   r"изображен\w*|нарисован\w*|авторств\w*|написан\w*|экраниз\w*|"
+                   r"входит в состав|характерн\w*|отлича\w*|состоит из|называ\w*|означа\w*|в честь|основан\w* на|"
+                   r"получил\w* название|дал\w*.{0,30}название|при употреблени\w*|"
+                   r"одновременн\w* появля\w*|момент\w* из|заглавн\w* геро\w*)\b")
+_FUNCTION = re.compile(r"\b(?:засчитыва\w*|обознача\w*|измеря\w*|распозна\w*|происходит от|состоит из|"
+                       r"по(?:вышает|нижается)\w*|смещает\w*|соответству\w*|отлича\w*|"
+                       r"получил\w* название|дает название)\b")
+_MASK = re.compile(r"\b(?:ИКС[А-ЯЁ]*|ИГРЕК[А-ЯЁ]*|АЛЬФ[А-ЯЁ]*|БЕТ[А-ЯЁ]*|ПРОПУСК|ОН[АОИ]?|ЕГО|Е[ЕЁ]|ИХ|ЕЮ|ИМ|"
+                   r"НИМ|НЕЙ|Н[ЕЁ]М|ТАКО[ЙЕЮМ]|ТАКИ[ЕМХ]|ЭТО\s+ДЕЛАЕТ|ДЕЛАЕТ\s+ЭТО)\b")
+_STOP = frozenset("этот эта это того такой того что кто как имя фамилия ответ название человек назовите напишите именно также после который которых первые второй пора был была одно два три всех все своего слово слова русский нового очень более".split())
+_CROSS_MEDIA = {"ведьмак": {"videogames", "fantasy"}, "шерлок": {"detective", "literature"},
+                "дракул": {"horror", "literature"}, "титаник": {"naval", "cinema"},
+                "судоку": {"boardgames"}, "кенкен": {"boardgames"}}
+_DEPICTION = re.compile(r"\b(?:изображ\w*|нарисован\w*|иллюстраци\w*|рисунк\w*|рисунок)\b")
+_FICTIONAL_ORIGIN = re.compile(r"\bиз\s+[«\"]?(?:мультфильм\w*|мультсериал\w*|комикс\w*|looney tunes|луни тьюн[сз])\b")
+_MASK_SIGNAL = re.compile(r"\bmasktarget\b")
+
+
+def _units(value, *, explanation=False):
+    original = str(value or "")
+    # Sentences are split before normalizing so a textual handout keeps its lines.
+    # URLs and an appended bibliography have no role in the answer rationale.
+    units = []
+    for sentence in _SENTENCES.split(original):
+        # Preserve masked words before case folding. An ordinary «он» is not
+        # the same signal as an organiser's explicit substitution «ОН».
+        content = normalize(_MASK.sub(r" masktarget \g<0>", sentence))
+        stop = _TAIL.search(content)
+        if explanation and _COMMENT_ASIDE.match(content):
+            continue
+        if stop:
+            content = content[:stop.start()]
+        content = _SOURCE.sub(" ", content).strip()
+        if not _ASK.match(content):
+            content = _QUOTE.sub(" ", content).strip()
+        content = _FORM_ONLY.sub(r"\1", content)
+        if content.strip():
+            units.append(content)
+        if stop:
+            break
+    return units
+
+
+def _matches(identifier, units):
+    weak = _WEAK.get(identifier)
+    matches = []
+    for i, content in enumerate(units):
+        for match in _PATTERNS[identifier].finditer(content):
+            if _context_accepts(identifier, content, match):
+                marker = match[0]
+                ambiguous = any(marker.startswith(prefix) and identifier in tags for prefix, tags in _CROSS_MEDIA.items())
+                matches.append((i, content, match, not (ambiguous or weak and weak.fullmatch(marker))))
+    return matches
+
+
+def _answer_words(answer):
+    return {word for word in re.findall(r"\w+", answer) if len(word) >= 4 and word not in _STOP}
+
+
+_INFLECTION = re.compile(r"(?:ами|ями|ому|ему|ого|его|ым|им|ой|ей|ом|ем|ов|ев|ам|ям|ах|ях|[аеёиоуыэюя])$")
+
+
+def _stem(word):
+    base = _INFLECTION.sub("", word)
+    return base if len(base) >= 3 else word
+
+
+def _mentions_answer(content, words, *, complete=False):
+    if not words:
+        return False
+    possible = set(re.findall(r"\w+", content))
+    literal_match = words <= possible if complete else bool(possible & words)
+    if literal_match:
+        return True
+    expected = {_stem(word) for word in words}
+    present = {_stem(word) for word in possible}
+    return expected <= present if complete else bool(present & expected)
+
+
+def _related(hit, relation, before=70, after=65):
+    _, text, match, _ = hit
+    return bool(relation.search(text[max(0, match.start() - before):match.end() + after]))
+
+
+def _is_target(hit):
+    _, text, match, _ = hit
+    # An interrogative must govern the matched noun: distant mentions and
+    # output instructions such as 'двумя словами' provide no evidence.
+    prefix = text[:match.start()]
+    asks = list(_ASK.finditer(prefix))
+    if not asks:
+        return False
+    between = prefix[asks[-1].end():].lstrip(" ,")
+    return not re.search(r"[,;:«]|\b(?:из|по|в|на|для|согласно|словами|буквами)\b", between) and len(between.split()) <= 3
+
+
+def _evidence(identifier, hit, field, basis, score):
+    _, content, match, _ = hit
+    before = content[:match.start()].replace("masktarget ", "")
+    after = content[match.end():].replace("masktarget ", "")
+    return {"tagId": identifier, "field": field, "excerpt": (before[-40:] + match[0] + after[:65])[:160],
+            "marker": match[0][:90], "basis": basis, "score": score}
+
+
+def _need(identifier, question_hits, answer_hits, comment_hits, answer_words):
+    """Choose evidence of the knowledge tested rather than a mention.
+
+    A strong answer marker must identify the thing being asked for. A clue
+    alone needs an explicit target or corroboration in a solution relation.
     """
-    fields = {name: normalize(question.get(name)) for name in ("text", "answer", "comment")}
-    # Text handouts belong to the question, unlike author/editor/source credits.
+    target = next((hit for hit in question_hits if _is_target(hit)), None)
+    if target:
+        return _evidence(identifier, target, "text", "question_clue", 12)
+    concrete_answer = next((hit for hit in answer_hits if hit[3]), None)
+    if concrete_answer:
+        return _evidence(identifier, concrete_answer, "answer", "answer_subject", 11)
+    strong_clues = [hit for hit in question_hits if hit[3]]
+    for hit in comment_hits:
+        i, content, match, strong = hit
+        if not strong:
+            continue
+        near = content[max(0, match.start() - 60):match.end() + 55]
+        echoed = _mentions_answer(near, answer_words)
+        definition = bool(_EXPLAINS.search(near))
+        same_concept = any(q[2][0][:5] == match[0][:5] for q in strong_clues)
+        if definition and (echoed or i == 0 and content.startswith("это ")):
+            return _evidence(identifier, hit, "comment", "answer_explanation", 10)
+        if echoed and (_LINK.search(near) or i == 0 and _FUNCTION.search(near)):
+            return _evidence(identifier, hit, "comment", "answer_explanation", 9)
+        if same_concept and (_FUNCTION.search(near) or definition) and any(
+            _related(q, _FUNCTION) or "masktarget" in q[1] for q in strong_clues
+        ):
+            return _evidence(identifier, hit, "comment", "answer_explanation", 9)
+        # A distinct specialist clue can confirm the subject even when the
+        # explanation does not use a fixed phrase such as «имеется в виду».
+        # A repeated noun or a single name taken from a longer answer does
+        # not suffice.
+        if (echoed and any(q[2][0][:5] != match[0][:5] for q in strong_clues)
+                and _mentions_answer(near, answer_words, complete=True)):
+            return _evidence(identifier, hit, "comment", "answer_explanation", 8)
+    # Text handouts and specialist clues can identify a domain without naming
+    # it in the answer. Require a relation rather than background name-dropping.
+    concepts = {hit[2][0][:5] for hit in strong_clues}
+    for clue in strong_clues:
+        # A domain in both the set-up and the solution, attached to the clue
+        # or masked answer. Keep both themes when each has such a role.
+        if (any(hit[3] for hit in comment_hits) and
+                ("masktarget" in clue[1] or _related(clue, _LINK, 40, 45))):
+            return _evidence(identifier, clue, "text", "question_clue", 8)
+        if _related(clue, _FUNCTION) and (len(concepts) >= 2 or comment_hits):
+            return _evidence(identifier, clue, "text", "question_clue", 8)
+        if _related(clue, _LINK) and (len(concepts) >= 2 or (comment_hits and "masktarget" in clue[1])):
+            return _evidence(identifier, clue, "text", "question_clue", 8)
+    return None
+
+
+def _contextual_evidence(identifier, question_hits, answer_hits, comment_hits, answer_words):
+    """Keep plausible subject clues when the solution is implicit.
+
+    A lone distinctive clue can be the main topic; a second ordinarily needs
+    corroboration. A weak word in a set-up or a comment never suffices alone.
+    """
+    question = [hit for hit in question_hits if hit[3]]
+    comment = [hit for hit in comment_hits if hit[3] and hit[0] < 3]
+    best = None
+
+    def consider(hit, field, score):
+        nonlocal best
+        if best is None or score > best["score"]:
+            best = _evidence(identifier, hit, field, "supporting_context", score)
+
+    if answer_hits and (identifier not in {"actors", "jokes"} or question or comment):
+        consider(answer_hits[0], "answer", 6 if question or comment else 4)
+    if question and (identifier != "actors" or comment):
+        diverse = len({hit[2][0][:5] for hit in question}) > 1
+        for hit in question:
+            local = _related(hit, _LINK) or _related(hit, _FUNCTION) or _related(hit, _MASK_SIGNAL)
+            consider(hit, "text", 6 if comment else 5 if diverse or local else 4)
+    if comment and (identifier != "actors" or question):
+        diverse = len({hit[2][0][:5] for hit in comment}) > 1
+        for hit in comment:
+            _, unit, match, _ = hit
+            near = unit[max(0, match.start() - 50):match.end() + 50]
+            linked = _mentions_answer(near, answer_words, complete=True)
+            consider(hit, "comment", 6 if linked else 5 if diverse or question_hits else 3)
+    return best
+
+
+def topic_candidates(question):
+    """Collect and rank plausible themes once, before applying the catalogue."""
     handout = normalize(question.get("handoutText") or question.get("razdatkaText"))
-    if handout and handout not in fields["text"]:
-        fields["text"] += " " + handout
+    text = _units(question.get("mainText") or question.get("text"))
+    if handout and (question.get("mainText") or handout not in normalize(question.get("text"))):
+        text.extend(_units(handout))
+    answer_text = normalize(question.get("answer"))
+    answer = _units(answer_text)
+    words = _answer_words(answer_text)
+    # Late context can help only if it returns to the answer explicitly.
+    # Long commentaries often contain a retelling and trivia after the solution.
+    comment = [unit for i, unit in enumerate(_units(question.get("comment"), explanation=True))
+               if i < 3 or _mentions_answer(unit, words)]
+    use_context = bool(answer or comment or any(_ASK.search(unit) for unit in text))
     hits = {}
-    possible = _possible_subjects(fields)
+    possible = _possible_subjects({"text": " ".join(text), "answer": " ".join(answer), "comment": " ".join(comment)})
     for definition in TAXONOMY:
         identifier = definition["id"]
         if identifier not in possible:
             continue
-        for field in ("answer", "comment", "text"):
-            content = fields[field]
-            match = next((match for match in _PATTERNS[identifier].finditer(content)
-                          if _context_accepts(identifier, content, match)), None)
-            if match:
-                start, end = max(0, match.start() - 40), min(len(content), match.end() + 65)
-                hits[identifier] = {"tagId": identifier, "field": field,
-                                    "excerpt": content[start:end][:160], "marker": match.group(0)[:90],
-                                    "basis": "explicit_subject_marker"}
-                break
+        signals = (_matches(identifier, text), _matches(identifier, answer), _matches(identifier, comment), words)
+        found = _need(identifier, *signals)
+        if not found and use_context:
+            found = _contextual_evidence(identifier, *signals)
+        if found:
+            hits[identifier] = found
+    # The answer names a piece or a character, not a zoological species.
+    # Require explicit contextual evidence before overriding the literal noun.
+    if "animals" in hits:
+        pieces = re.findall(r"\w+", answer_text)
+        is_chess_answer = "chess" in hits and set(pieces) <= {"конь", "слон", "тура", "ладья", "пешка", "король", "ферзь", "и"}
+        question_text = " ".join(text)
+        fictional_context = (hits["animals"]["basis"] == "answer_subject" and
+                             bool({"animation", "comics"} & hits.keys()) and
+                             re.search(r"\b(?:геро\w*|персонаж\w*)\b", question_text))
+        literary_subject = hits.get("children_literature", {}).get("basis") == "answer_subject"
+        fictional_depiction = _DEPICTION.search(question_text) and (
+            literary_subject or any(_FICTIONAL_ORIGIN.search(unit) for unit in comment))
+        animal_clue = re.search(r"\b(?:млекопитающ\w*|зоолог\w*|ареал\w*|сред\w+ обитани\w*)\b", question_text)
+        if is_chess_answer or (fictional_context or fictional_depiction) and not animal_clue:
+            del hits["animals"]
     for identifier, evidence in list(hits.items()):
-        parent = _BY_ID[identifier]["parent"]
-        while parent:
-            if parent not in hits:
-                hits[parent] = {**evidence, "tagId": parent, "basis": "subject_parent", "childTagId": identifier}
-            parent = _BY_ID[parent]["parent"]
-    accepted = set(hits) if allowed is None else set(hits).intersection(allowed)
-    tags = [row["id"] for row in TAXONOMY if row["id"] in accepted]
-    return {"tags": tags, "status": "tagged" if tags else "unclassified",
-            "evidence": [hits[tag] for tag in tags]}
+        # A broader fallback describes the same clue; its strength does not
+        # change just because the more specific label is below the catalogue threshold.
+        score = evidence["score"]
+        for parent in _PATHS[identifier]:
+            if parent not in hits or hits[parent]["score"] < score:
+                hits[parent] = {**evidence, "tagId": parent, "basis": "subject_parent", "childTagId": identifier, "score": score}
+    return tuple(sorted(hits.values(), key=lambda hit: (-hit["score"], -len(_PATHS[hit["tagId"]]), hit["tagId"])))
+
+
+def select_topic_evidence(candidates, allowed=None):
+    """Free slots for different subjects and admit a third only on strong evidence."""
+    picked = []
+    for hit in candidates:
+        tag, score = hit["tagId"], hit["score"]
+        if score < (_MIN_PRIMARY, _MIN_SECONDARY, _MIN_THIRD)[len(picked)]:
+            break
+        if allowed is not None and tag not in allowed:
+            continue
+        if any(other["tagId"] in _PATHS[tag] or tag in _PATHS[other["tagId"]] for other in picked):
+            continue
+        if picked and score < 8 and any(_FAMILIES[tag] == _FAMILIES[other["tagId"]] for other in picked):
+            continue
+        picked.append(hit)
+        if len(picked) == 3:
+            break
+    return tuple(picked)
+
+
+def topic_result(candidates, allowed=None):
+    evidence = select_topic_evidence(candidates, allowed)
+    if not evidence:
+        return {"tags": [], "status": "unclassified", "evidence": [],
+                "reason": "below_catalog_threshold" if candidates else "insufficient_evidence"}
+    return {"tags": [item["tagId"] for item in evidence], "status": "tagged",
+            "evidence": [{key: value for key, value in item.items() if key != "score"} for item in evidence]}
+
+
+def classify(question, allowed=None):
+    return topic_result(topic_candidates(question), allowed)
 
 
 def definitions():

@@ -35,14 +35,13 @@ class ClassifierTests(unittest.TestCase):
 
     def test_answer_comment_and_handout_are_real_inputs(self):
         answer = T.classify({"text": "Назовите этого человека.", "answer": "Пу́шкин."})
-        self.assertIn("russian_literature", answer["tags"])
-        self.assertIn("literature", answer["tags"])
+        self.assertEqual(answer["tags"], ["russian_literature"])
         self.assertTrue(all(e["field"] == "answer" for e in answer["evidence"]))
         comment = T.classify({"text": "Назовите объект.", "comment": "Это созвездие Большой Медведицы."})
-        self.assertIn("astronomy", comment["tags"])
-        self.assertIn("science", comment["tags"])
+        self.assertEqual(comment["tags"], ["astronomy"])
         self.assertTrue(all(e["field"] == "comment" for e in comment["evidence"]))
-        handout = T.classify({"text": "Укажите автора.", "razdatkaText": "На раздатке шахматный гамбит."})
+        handout = T.classify({"text": "Назовите дебют.", "razdatkaText": "Шахматный дебют, в котором пешка приносится в жертву.",
+                              "comment": "Это шахматный гамбит."})
         self.assertIn("chess", handout["tags"])
 
     def test_source_credit_and_package_text_do_not_contaminate_topics(self):
@@ -89,14 +88,131 @@ class ClassifierTests(unittest.TestCase):
                 self.assertNotIn(tag, T.classify({"text": text})["tags"])
 
     def test_multi_label_parent_rollup_and_preserved_russian_short_i(self):
-        row = T.classify({"text": "В фильме звучит песня о шахматном турнире."})
-        self.assertTrue({"cinema", "music", "chess", "boardgames"} <= set(row["tags"]))
+        row = T.classify({"text": "Назовите сериал, в саундтреке которого звучит «Рапсодия в стиле блюз».",
+                          "comment": "Рапсодия и другие композиции из саундтрека намекают на главного героя."})
+        self.assertEqual(row["tags"], ["series", "music"])
         # A removed narrow category can support its real parent, never a sibling.
-        row = T.classify({"answer": "Аниме."}, allowed={"cinema", "sport"})
+        question = {"answer": "Аниме."}
+        row = T.topic_result(T.topic_candidates(question), {"cinema", "sport"})
+        self.assertEqual(row, T.classify(question, allowed={"cinema", "sport"}))
         self.assertEqual(row["tags"], ["cinema"])
         self.assertEqual(row["evidence"][0]["basis"], "subject_parent")
         self.assertEqual(T.normalize("Йо́га, ёлка, Шекспи́р"), "йога, елка, шекспир")
-        self.assertIn("poetry", T.classify({"text": "В греческой поэзии есть этот образ."})["tags"])
+        self.assertIn("poetry", T.classify({"text": "Назовите греческого поэта."})["tags"])
+
+    def test_given_occupation_is_not_the_tested_subject(self):
+        anecdote = T.classify({"text": "Актёр Игорь Старыгин вспоминал, что в детстве гримировался. "
+                                       "Заполните пропуск двумя словами, начинающимися на соседние буквы алфавита.",
+                               "answer": "рисовал синяки.",
+                               "comment": "Мальчик изображал следы драк. Источник: интервью актёра."})
+        self.assertEqual(anecdote["tags"], [])
+        role = T.classify({"text": "Назовите актёра, сыгравшего Иннокентия в этом фильме.",
+                           "answer": "Юрий Никулин"})
+        self.assertEqual(role["tags"], ["actors"])
+
+    def test_inflected_question_words_identify_the_requested_subject(self):
+        explicit = T.classify({"text": "В каком театре впервые показали эту постановку?", "answer": "Современник"})
+        incidental = T.classify({"text": "В каком-то театре рядом с площадью продавались такие билеты. Назовите валюту.",
+                                 "answer": "Франк"})
+        self.assertIn("theatre", explicit["tags"])
+        self.assertNotIn("theatre", incidental["tags"])
+        possessive = T.classify({"text": "Чья музыка звучит в постановке?", "answer": "Radiohead"})
+        with_comma = T.classify({"text": "Назовите, этот новый вид спорта.", "answer": "Хэмсбол"})
+        self.assertIn("music", possessive["tags"])
+        self.assertIn("sport", with_comma["tags"])
+
+    def test_different_clues_need_a_connection_to_the_answer(self):
+        question = {"text": "В этом футбольном матче всё решилось в конце. Назовите вратаря команды.",
+                    "answer": "Лев Яшин"}
+        explained = T.classify({**question, "comment": "Лев Яшин отразил пенальти на последней минуте."})
+        aside = T.classify({**question, "comment": "Этот эпизод описал журналист. "
+                                                  "К слову, Лев Яшин не любил смотреть серии пенальти."})
+        unlinked = T.classify({**question, "comment": "Пенальти пробивали на последней минуте."})
+        football = next(row for row in explained["evidence"] if row["tagId"] == "football")
+        self.assertEqual((football["field"], football["marker"]), ("comment", "пенальти"))
+        for row, tag in ((aside, "sport"), (unlinked, "football")):
+            fallback = next(item for item in row["evidence"] if item["tagId"] == tag)
+            self.assertEqual((fallback["field"], fallback["basis"]), ("text", "supporting_context"))
+
+    def test_depicted_character_does_not_count_as_a_species(self):
+        question = {"text": "Какая птица была изображена на стене?", "answer": "Road Runner"}
+        fictional = T.classify({**question, "comment": "На стене было граффити с птичкой из «Looney Tunes»."})
+        real_bird = T.classify({**question, "answer": "орёл", "comment": "Это беркут."})
+        self.assertNotIn("animals", fictional["tags"])
+        self.assertIn("animals", real_bird["tags"])
+
+    def test_one_name_from_a_longer_answer_is_not_enough_corroboration(self):
+        row = T.classify({"text": "В музее есть рисунки животного. Назовите героя этих рисунков.",
+                          "answer": "Любознательный Джордж",
+                          "comment": "Посетители рассматривают черновики обезьянки по имени Джордж."})
+        self.assertNotIn("animals", row["tags"])
+
+    def test_filtering_distinguishes_uncertain_and_below_threshold(self):
+        filtered = T.classify({"text": "Что это за знак?", "answer": "ти́льда"}, allowed={"cinema"})
+        unknown = T.classify({"text": "Назовите ЕГО."}, allowed={"cinema"})
+        self.assertEqual(filtered["reason"], "below_catalog_threshold")
+        self.assertEqual(unknown["reason"], "insufficient_evidence")
+        self.assertEqual(filtered["tags"], unknown["tags"])
+        self.assertEqual(filtered["evidence"], unknown["evidence"])
+
+    def test_chess_pieces_do_not_make_a_zoological_question(self):
+        row = T.classify({"text": "В поэме дублируются три слова. Напишите их в любом порядке.",
+                          "answer": "Тура, конь, слон.",
+                          "comment": "Это отрывок про шахматы. Тура. Конь. Слон. Ферзь."})
+        self.assertIn("chess", row["tags"])
+        self.assertNotIn("boardgames", row["tags"])
+        self.assertFalse({"animals", "nature"} & set(row["tags"]))
+        self.assertEqual(T.classify({"answer": "Тура, конь, слон.",
+                                     "comment": "Это отрывок про шахматы."}, allowed={"animals", "nature"})["tags"], [])
+
+    def test_context_can_supply_one_tag_but_not_fill_three_slots(self):
+        question = {"text": "Поднявшись на орбиту, космонавт столкнулся с необычным явлением. Назовите его.",
+                    "answer": "вспышки",
+                    "comment": "На космической станции экипаж в тот день читал роман и слушал симфонию."}
+        candidates = T.topic_candidates(question)
+        row = T.topic_result(candidates)
+        self.assertIn("spaceflight", row["tags"])
+        self.assertLessEqual(len(row["tags"]), 2)
+        self.assertGreater(len(candidates), len(row["tags"]))
+        self.assertTrue(all("score" not in hit for hit in row["evidence"]))
+
+    def test_three_independent_direct_targets_can_make_three_tags(self):
+        row = T.classify({"text": "Назовите растение. Назовите композитора. Назовите футбольный клуб.",
+                          "answer": "мак, Равель, Факел"})
+        self.assertEqual(set(row["tags"]), {"plants", "music", "football"})
+
+    def test_relaxed_context_recognizes_words_rather_than_substrings(self):
+        cases = [
+            ("В перечне рецепторов он выделил два. Назовите гормон.", "Окситоцин", "food"),
+            ("Герой мечется между дверями. Назовите его.", "Марио", "military"),
+            ("В рассказе Хичкока она тонет. Напишите обстоятельство.", "наркоз", "cinema"),
+            ("Эту песню слышали в исполнении Льва Лещенко. Кто её автор?", "Пахмутова", "animals"),
+        ]
+        for text, answer, tag in cases:
+            with self.subTest(tag=tag):
+                self.assertNotIn(tag, T.classify({"text": text, "answer": answer})["tags"])
+
+    def test_functional_clue_and_figurative_attribution(self):
+        row = T.classify({
+            "text": "При повышении температуры спектр излучения тел смещается в более коротковолновую часть. "
+                    "Популяризатор науки в шутку жалуется, что ИКС раньше был астрофизиком. Кто такой ИКС?",
+            "answer": "Сантехник.",
+            "comment": "Для астрофизиков горячее соответствует синему цвету, а холодное — красному. "
+                       "Эти же цвета у вентилей водопроводного крана.",
+        })
+        self.assertIn("physics", row["tags"])
+        self.assertNotIn("jokes", row["tags"])
+
+    def test_late_comment_can_explain_answer_but_bibliography_cannot(self):
+        row = T.classify({
+            "text": "Какое слово было изменено?",
+            "answer": "меланжа",
+            "comment": "Общий контекст. Сначала дан один намёк. Затем ещё один. "
+                       "В романе «Дюна» при употреблении меланжа глаза окрашиваются в синий цвет. "
+                       "Источники: роман про шахматы.",
+        })
+        self.assertIn("science_fiction", row["tags"])
+        self.assertNotIn("chess", row["tags"])
 
 
 class SnapshotTests(unittest.TestCase):
@@ -105,13 +221,13 @@ class SnapshotTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
         questions = [{"id": f"q{i}", "text": "Неопределённый объект", "answer": "Ответ", "comment": ""} for i in range(100)]
-        questions[0]["text"] = "Документальный фильм"
-        questions[1]["text"] = "Аниме"
-        questions[2]["text"] = "Литература"
+        questions[0]["answer"] = "Документальный фильм"
+        questions[1]["answer"] = "Аниме"
+        questions[2]["answer"] = "Литература"
         self.training = {"questions": questions}
         self.history = {"tournaments": [{"id": 10, "included": True, "totalQuestions": 3, "canceledQuestions": [3]},
                                          {"id": 11, "included": False, "totalQuestions": 5}]}
-        pack = {"id": 20, "published": True, "tours": [{"questions": [{"id": 30, "text": "Аниме", "answer": "", "comment": ""}]}]}
+        pack = {"id": 20, "published": True, "tours": [{"questions": [{"id": 30, "text": "Определите жанр.", "answer": "Аниме", "comment": ""}]}]}
         sha = hashlib.sha256(json.dumps(pack, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
         self.cache = {"pack": pack, "packSha256": sha}
         self.played = {"questions": [{"tournamentId": 10, "number": 1, "packageId": 20, "questionId": 30,
@@ -127,7 +243,8 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual([tag["id"] for tag in result["taxonomy"]], ["cinema"])
         candidates = {row["id"]: row for row in result["candidates"]}
         self.assertEqual(candidates["cinema"]["trainingCount"], 2)
-        self.assertEqual(candidates["anime"]["trainingCount"], 1)
+        self.assertEqual(candidates["anime"]["trainingCount"], 0)
+        self.assertEqual(candidates["anime"]["candidateCount"], 1)
         self.assertFalse(candidates["anime"]["retained"])
         self.assertEqual(result["training"]["q1"]["tags"], ["cinema"])
         self.assertEqual(result["training"]["q2"]["status"], "unclassified")
@@ -147,12 +264,12 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(result["coverage"]["playedWithText"], 0)
 
     def test_same_question_never_counts_twice_in_a_topic_and_boundary_uses_ceiling(self):
-        self.training["questions"][0]["text"] = "Фильм, кино, кинофильм, документальное кино"
+        self.training["questions"][0]["answer"] = "Фильм, кино, кинофильм, документальное кино"
         self.training["questions"].append({"id": "q100", "text": "Объект", "answer": "Ответ"})
         write(self.root / "data/training.json", self.training)
         result = B.build(self.root)
         self.assertEqual(result["threshold"]["minCount"], 3)
-        self.assertEqual(next(row for row in result["candidates"] if row["id"] == "cinema")["trainingCount"], 2)
+        self.assertEqual(next(row for row in result["candidates"] if row["id"] == "cinema")["candidateCount"], 2)
         self.assertEqual(result["taxonomy"], [])
 
     def test_empty_bank_has_no_invented_tags_and_all_played_positions_remain_known_unknowns(self):

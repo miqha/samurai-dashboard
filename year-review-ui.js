@@ -136,7 +136,7 @@
   }
   function topicPanel(rows, data, player) {
     const t = data.thresholds;
-    const note = player ? `Разница между «команда минус поле» с игроком и без него. В каждой группе от ${t.minTopicQuestions} вопросов из ${t.minTopicGames} турниров, от ${t.minFieldCount} соперников на вопрос.` : `Доля взятия команды минус доля остальных команд. От ${t.minTopicQuestions} вопросов, ${t.minTopicGames} турниров и ${t.minFieldCount} ответов соперников на вопрос.`;
+    const note = player ? `Разница между «команда минус поле» с игроком и без него. В каждой группе от ${t.minTopicQuestions} вопросов из ${t.minTopicGames} турниров, от ${t.minFieldCount} соперников на вопрос.` : `На вопросах с сохранёнными тегами сравниваем взятие команды с полем. От ${t.minTopicQuestions} вопросов, ${t.minTopicGames} турниров и ${t.minFieldCount} ответов соперников на вопрос.`;
     let content;
     if (rows.length) {
       content = `${chartNode('yearTopicsChart', 'Сравнение с полем по выбранным темам', 'year-chart-topics')}<details><summary>Все темы с достаточной выборкой · ${count(rows.length)}</summary>${topicTable(rows, player)}</details>`;
@@ -145,7 +145,7 @@
       const detail = best ? `По теме «${best.label}» есть ${count(best.with.questions)} вопросов с вами и ${count(best.without.questions)} без вас.` : '';
       content = empty(`Для сравнения не набралось достаточно вопросов. Игр с известным составом без вас: ${count(player.coverage.withoutKnownRosterGames)}. ${detail}`);
     } else {
-      content = empty('Темы появятся, когда накопится достаточно сопоставимых вопросов.');
+      content = empty('Пока мало сопоставимых вопросов с сохранёнными тематическими тегами.');
     }
     return panel(player ? 'Какие темы отличались с вами' : 'На каких темах команда отрывалась от поля', content, rows.length ? `${note} Нажмите столбец, чтобы открыть его турниры.` : note, 'year-panel-wide');
   }
@@ -220,8 +220,8 @@
   }
   function methodology(data, player) {
     const coverage = player ? player.coverage : data.team.coverage;
-    const coverageText = `${count(coverage.matchedQuestions)} вопросов с подтверждённым текстом · ${count(coverage.comparableQuestions)} вошли в тематическое сравнение.`;
-    return `<details class="year-panel year-method"><summary>Как посчитаны итоги</summary><p>Учтены опубликованные выступления, чьё окно началось в 2026 году по дате турнира в рейтинге. Перфоманс берётся из официального балла B, а составы — из опубликованных заявок. При равном B показан один из турниров с максимальным баллом.</p><p>${escape(coverageText)} Теги присваиваются автоматически и могут пересекаться. Размер состава включает всех указанных игроков.</p>${player ? '<p>Игры без известного состава исключены из группы «без игрока». Интервалы учитывают группировку вопросов по турнирам. Они рассчитаны для каждой темы отдельно. При просмотре десятков тем особенно большие разницы могут возникать случайно. На сравнение могут влиять другие игроки и подбор турниров.</p>' : ''}</details>`;
+    const coverageText = `Вопросов с точно сопоставленным текстом — ${count(coverage.matchedQuestions)}, с тегами — ${count(coverage.classifiedQuestions)}, в тематическом сравнении — ${count(coverage.comparableQuestions)}.`;
+    return `<details class="year-panel year-method"><summary>Как посчитаны итоги</summary><p>Учтены опубликованные выступления, чьё окно началось в 2026 году по дате турнира в рейтинге. Перфоманс берётся из официального балла B, а составы — из опубликованных заявок. При равном B показан один из турниров с максимальным баллом.</p><p>${escape(coverageText)} Правила без ИИ обычно оставляют один или два тега по предмету вопроса и ответу. В словаре остаются темы, уверенно распознанные не менее чем в 2% вопросов тренировочной базы. Вопрос может остаться без тегов даже при доступном тексте. Размер состава включает всех указанных игроков.</p>${player ? '<p>Игры без известного состава исключены из группы «без игрока». Интервалы учитывают группировку вопросов по турнирам. Они рассчитаны для каждой темы отдельно. При просмотре десятков тем особенно большие разницы могут возникать случайно. На сравнение могут влиять другие игроки и подбор турниров.</p>' : ''}</details>`;
   }
   function difficultyPanel(bands) {
     const support = bands.filter(row => row.questions > 0);

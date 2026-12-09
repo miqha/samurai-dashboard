@@ -8,15 +8,33 @@ const UI = require('../topic-ui.js');
 const data = { threshold: { denominator: 1000, minCount: 20, share: .02 }, candidates: Array(100).fill({}), taxonomy: [
   { id: 'cinema', label: 'Кино <script>', trainingCount: 200, trainingShare: .2 },
   { id: 'math', label: 'Математика', trainingCount: 40, trainingShare: .04 }
-], played: { '1:1': { tags: ['cinema'], status: 'tagged', sourceUrl: 'javascript:alert(1)', evidence: [{ tagId: 'cinema', field: 'answer', excerpt: '<img onerror="bad">' }] },
-  '1:2': { tags: ['math'], status: 'tagged', sourceUrl: 'https://gotquestions.online/question/123?secret=x' } } };
-const games = [{ id: 1, name: '<iframe>', mask: '10', totalQuestions: 2, fieldCounts: [100, 30], fieldSuccesses: [50, 24], included: true }];
+], played: { '1:1': { tags: ['cinema'], status: 'tagged', sourceUrl: 'javascript:alert(1)', evidence: [
+  { tagId: 'cinema', field: 'answer', basis: 'answer_subject', excerpt: '<img onerror="bad">' },
+  { tagId: 'cinema', field: 'text', basis: 'question_clue', excerpt: 'кадр из фильма' },
+  { tagId: 'cinema', field: 'comment', basis: 'answer_explanation', excerpt: 'в финале фильма' }
+] },
+  '1:2': { tags: ['math'], status: 'tagged', sourceUrl: 'https://gotquestions.online/question/123?secret=x' },
+  '1:3': { tags: [], status: 'unclassified', reason: 'insufficient_evidence' },
+  '1:4': { tags: [], status: 'unclassified', reason: 'below_catalog_threshold' },
+  '1:5': { tags: [], status: 'unavailable', reason: 'no_exact_text_mapping' },
+  '1:6': { tags: [], status: 'unavailable', reason: 'exact_source_text_unavailable' } } };
+const games = [{ id: 1, name: '<iframe>', mask: '101010', totalQuestions: 6, fieldCounts: [100, 30, 30, 30, 30, 30], fieldSuccesses: [50, 24, 15, 15, 15, 15], included: true }];
 const stats = Stats.summarizePlayed(data, games);
 const view = { minQuestions: 0, sort: 'count', search: '', detailId: 'cinema', showAll: false, trainMessage: '' };
 const markup = UI.markup(stats, data, view);
 assert.doesNotMatch(markup, /NaN|Infinity|undefined|<script>|<iframe>|<img|javascript:/);
 assert.match(markup, /&lt;script&gt;/); assert.match(markup, /&lt;iframe&gt;/); assert.match(markup, /&lt;img/);
 assert.match(markup, /от 20 из 1.?000 вопросов/);
+assert.match(markup, /Сопоставленный текст есть, тега нет — 2/);
+assert.match(markup, /Вводные, источники и случайные упоминания сами по себе тегов не дают/);
+assert.match(markup, /Ответ · предмет ответа/);
+assert.match(markup, /Вопрос · ключевая подсказка/);
+assert.match(markup, /Комментарий · объяснение ответа/);
+assert.match(UI.playedTopicDescription(data.played['1:3']), /уверенно определить/);
+assert.match(UI.playedTopicDescription(data.played['1:4']), /порог 2%/);
+assert.match(UI.playedTopicDescription(data.played['1:5']), /точное совпадение/);
+assert.match(UI.playedTopicDescription(data.played['1:6']), /сопоставленного вопроса недоступен/);
+assert.equal(UI.playedTopicDescription(data.played['1:1'], new Map([['cinema', 'Кино']])), 'Кино');
 assert.match(markup, /Категории пересекаются/); assert.match(markup, /а не отдельный перфоманс B/);
 assert.match(markup, /data-sort-value=/); assert.match(markup, /data-topic-train="cinema"/);
 assert.doesNotMatch(UI.sourceTable(stats.questions, 'math'), /secret=x|javascript:/);

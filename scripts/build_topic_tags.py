@@ -3,13 +3,12 @@
 
 import argparse
 from collections import Counter
-from datetime import datetime, timezone
 import hashlib
 import json
 import math
 from pathlib import Path
 
-from topic_tags import VERSION, classify, definitions
+from topic_tags import VERSION, classify, definitions, topic_candidates, topic_result
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUT_FILES = ("data/training.json", "data/played-questions.json", "data/dashboard.json")
@@ -69,20 +68,32 @@ def build(root=ROOT):
     identifiers = [q.get("id") for q in questions]
     if any(not isinstance(identifier, str) or not identifier for identifier in identifiers) or len(set(identifiers)) != len(identifiers):
         raise ValueError("В тренировочной базе некорректные или повторяющиеся ID вопросов.")
-    # Pass one learns only support in OUR bank, once per question and per tag.
-    count = Counter(tag for question in questions for tag in classify(question)["tags"])
+    # Read each question once. Possible support counts each candidate tag once
+    # per local ID, including parents that may become the best available tag.
+    raw_training = {q["id"]: topic_candidates(q) for q in questions}
+    support = Counter(tag for rows in raw_training.values() for tag in {row["tagId"] for row in rows})
     denominator = len(questions)
     minimum = math.ceil(denominator * SHARE)
-    candidates = [{**definition, "trainingCount": count[definition["id"]],
-                   "trainingShare": count[definition["id"]] / denominator if denominator else 0,
-                   "retained": bool(denominator) and count[definition["id"]] >= minimum} for definition in definitions()]
+    vocabulary = definitions()
+    retained = {row["id"] for row in vocabulary if denominator and support[row["id"]] >= minimum}
+    rounds = 0
+    while True:
+        # Rank only the cached candidates. Drop one under-supported tag at a
+        # time so another tag can take its slot before support is tested again.
+        training = {identifier: topic_result(rows, allowed=retained) for identifier, rows in raw_training.items()}
+        count = Counter(tag for row in training.values() for tag in row["tags"])
+        rounds += 1
+        below_threshold = [tag for tag in retained if count[tag] < minimum]
+        if not below_threshold:
+            break
+        retained.remove(min(below_threshold, key=lambda tag: (count[tag], support[tag], tag)))
+    candidates = [{**definition, "candidateCount": support[definition["id"]],
+                   "trainingCount": count[definition["id"]] if definition["id"] in retained else 0,
+                   "trainingShare": count[definition["id"]] / denominator if denominator and definition["id"] in retained else 0,
+                   "retained": definition["id"] in retained} for definition in vocabulary]
     taxonomy = [{key: value for key, value in candidate.items() if key != "retained"}
                 for candidate in candidates if candidate["retained"]]
-    retained = {row["id"] for row in taxonomy}
-    # Pass two really re-reads all content against the final output vocabulary.
-    # Narrow marker knowledge is kept, so a dropped child still supports its
-    # retained parent; it never becomes another, unrelated frequent label.
-    training = {q["id"]: classify(q, allowed=retained) for q in questions}
+    del raw_training
     canonical = {}
     for question in questions:
         if type(question.get("canonicalQuestionId")) is int:
@@ -142,7 +153,9 @@ def build(root=ROOT):
                 "playedTagged": played_tagged, "playedUnclassified": played_available - played_tagged,
                 "playedUnavailable": len(annotations) - played_available,
                 "playedTextSources": dict(text_sources)}
-    return {"schemaVersion": 1, "builtAt": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    # Keep the derived bundle byte-identical across refreshes with the same
+    # inputs. The release pipeline records its own publication time.
+    return {"schemaVersion": 1,
             "classifierVersion": VERSION,
             "source": {"inputSha256": input_hashes(root), "classifierSha256": classifier_fingerprint()},
             "threshold": {"share": SHARE, "minCount": minimum, "denominator": denominator,
@@ -151,17 +164,20 @@ def build(root=ROOT):
             "training": training, "played": annotations, "coverage": coverage,
             "methodology": {
                 "method": "curated_multilabel_subject_rules_with_named_entities",
-                "label": "Автоматическая тематическая разметка по словарю предметных признаков",
+                "label": "Тематическая разметка предмета ответа и связанных подсказок без ИИ",
                 "fields": ["text", "answer", "comment"], "includesTextHandouts": True,
                 "candidateCount": len(candidates), "retainedCount": len(taxonomy), "passes": 2,
                 "thresholdScope": "Только тренировочная база этого сайта; не весь GotQuestions и не история команды.",
-                "secondPass": "Повторная разметка текста, ответа и комментария; редкие дочерние темы подтверждают только свои сохранённые родительские темы.",
+                "selectionRounds": rounds,
+                "secondPass": "Ранжирование готовых кандидатов с исключением пар предок/потомок: обычно 1–2 темы, третья только при сильном признаке. Темы с итоговой частотой ниже 2% удаляются по одной с пересчётом выбора до стабилизации; повторной классификации текста нет.",
+                "candidateSupport": "candidateCount — число локальных вопросов с кандидатом; trainingCount — число финальных назначений, для удалённых тем равно нулю.",
                 "questionWeight": "Каждый ID вопроса учитывается один раз в доле каждого тега; один вопрос может иметь несколько тегов.",
                 "playedPositions": "Все позиции включённых игр, включая отменённые. В статистике взятий отменённые позиции должны исключаться.",
                 "unavailable": "Нет точного сопоставления опубликованного текста: тема неизвестна, а не отсутствует.",
                 "limitations": [
                     "Это воспроизводимая словарная разметка, а не ручная экспертная оценка и не языковая модель.",
-                    "Именованные сущности и явные термины могут описывать контекст, а не центральную тему; возможны пропуски и ложные срабатывания.",
+                    "Ищутся предмет ответа, объект вопроса и связанные с решением подсказки; простое фоновое упоминание не считается достаточным признаком.",
+                    "Словарные и контекстные правила могут пропускать неявные связи или ошибочно считать контекст существенным; это не гарантия центральной темы.",
                     "Проверяются текст вопроса, ответ и комментарий; авторы, редакторы, URL, названия пакетов и библиографический список исключены.",
                     "Содержание изображений и аудио не распознаётся, если его нет в тексте.",
                     "Без подходящей сохранённой темы вопрос остаётся без метки; неизвестные тексты не размечаются предположительно.",
@@ -208,6 +224,21 @@ def ensure(root=ROOT):
     return True
 
 
+def tag_density(result):
+    """Report noise-related density with an explicit eligible denominator."""
+    density = {}
+    for collection, denominator in (("training", result["coverage"]["trainingTotal"]),
+                                    ("played", result["coverage"]["playedWithText"])):
+        rows = [row for row in result[collection].values() if row["status"] != "unavailable"]
+        assignments = sum(len(row["tags"]) for row in rows)
+        distribution = Counter(min(len(row["tags"]), 3) for row in rows)
+        density[collection] = {"tagAssignments": assignments, "denominator": denominator,
+                               "meanTagsPerQuestion": assignments / denominator if denominator else None,
+                               "distribution": {"0": distribution[0], "1": distribution[1], "2": distribution[2], "3+": distribution[3]},
+                               "basis": "all_local_training_question_ids" if collection == "training" else "played_positions_with_exact_text"}
+    return density
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=ROOT)
@@ -215,4 +246,5 @@ if __name__ == "__main__":
     result = build(args.root)
     publish(args.root, result)
     print(json.dumps({"candidates": len(result["candidates"]), "retained": len(result["taxonomy"]),
-                      "threshold": result["threshold"], "coverage": result["coverage"]}, ensure_ascii=False))
+                      "threshold": result["threshold"], "coverage": result["coverage"],
+                      "tagDensity": tag_density(result)}, ensure_ascii=False))
