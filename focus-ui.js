@@ -80,18 +80,18 @@
 
   function markup(stats, ui = state) {
     const c = stats.coverage || {}, summary = stats.opportunities?.summary || {};
-    return `<div class="focus-hero"><div class="focus-hero-copy"><div class="eyebrow">ПЛАН СЛЕДУЮЩЕГО ШАГА</div><h3>Вернуть доступное.<br><em>Закрепить редкое.</em></h3><p>След истории ведёт к материалу для новой тренировки. Выберите наблюдение, проверьте конкретные вопросы и попробуйте авторов в новой подборке.</p><div class="focus-hero-ledger"><span><b>${num(c.comparableQuestions)}</b> вопросов для карты</span><span><b>${num(summary.matchedMisses)}</b> доступных потерь с метаданными</span></div></div><div class="focus-target" aria-hidden="true"><div><span>観</span><small>наблюдать</small></div><i class="focus-target-dot"></i><b>01 — 04</b></div></div><div id="focusMistakesRoot"></div>${atlasMarkup(stats.atlas, ui.band)}${opportunitiesMarkup(stats.opportunities, c, ui)}<div class="focus-bottom-grid">${rhythmMarkup(stats.rhythm)}${rareMarkup(stats.rareWins)}</div><div class="focus-source-note">Карта и ритм используют повопросные маски рейтинга; авторы, форматы и приёмы — только точно сопоставленные записи GotQuestions. Здесь нет оценок личного вклада или доказательства причин. Глобальные фильтры меняют весь раздел.</div>`;
+    return `<div class="focus-hero"><div class="focus-hero-copy"><div class="eyebrow">ПЛАН СЛЕДУЮЩЕГО ШАГА</div><h3>Вернуть доступное.<br><em>Закрепить редкое.</em></h3><p>След истории ведёт к материалу для новой тренировки. Выберите наблюдение, проверьте конкретные вопросы и попробуйте авторов в новой подборке.</p><div class="focus-hero-ledger"><span><b>${num(c.comparableQuestions)}</b> вопросов для карты</span><span><b>${num(summary.matchedMisses)}</b> доступных потерь с метаданными</span></div></div><div class="focus-target" aria-hidden="true"><div><span>観</span><small>наблюдать</small></div><i class="focus-target-dot"></i><b>01 — 04</b></div></div><div id="focusMistakesRoot" role="region" aria-label="Работа над ошибками" tabindex="-1"></div>${atlasMarkup(stats.atlas, ui.band)}${opportunitiesMarkup(stats.opportunities, c, ui)}<div class="focus-bottom-grid">${rhythmMarkup(stats.rhythm)}${rareMarkup(stats.rareWins)}</div><div class="focus-source-note">Карта и ритм используют повопросные маски рейтинга; авторы, форматы и приёмы — только точно сопоставленные записи GotQuestions. Здесь нет оценок личного вклада или доказательства причин. Глобальные фильтры меняют весь раздел.</div>`;
   }
 
   function render(context) {
     const mount = root.document?.querySelector('#focusRoot'); if (!mount) return;
     const Core = root.SamuraiFocusCore;
     if (!Core?.build) { mount.innerHTML = '<div class="notice">Не удалось загрузить расчёты фокуса команды.</div>'; return; }
-    const stats = Core.build({ selected: context.selected, playedData: context.playedData, trainingData: context.trainingData });
-    const refresh = () => render(context);
+    const stats = Core.build({ selected: context.selected, playedData: context.playedData, trainingData: context.trainingData, difficultyData: context.difficultyData });
+    const refresh = () => render({ ...context, editSelection: null });
     state.trainMessage = '';
     mount.innerHTML = markup(stats, state);
-    root.SamuraiMistakesView?.render({ mount: mount.querySelector('#focusMistakesRoot'), data: stats.mistakes, onTrain: context.onTrain, openTournament: context.openTournament });
+    root.SamuraiMistakesView?.render({ mount: mount.querySelector('#focusMistakesRoot'), data: stats.mistakes, editSelection: context.editSelection, onTrain: context.onTrain, openTournament: context.openTournament });
     mount.querySelectorAll('[data-focus-band]').forEach(button => button.onclick = () => { state.band = button.dataset.focusBand; refresh(); });
     mount.querySelectorAll('[data-focus-dimension]').forEach(button => button.onclick = () => { state.dimension = button.dataset.focusDimension; state.category = ''; state.allMisses = false; state.trainMessage = ''; refresh(); });
     mount.querySelectorAll('[data-focus-category]').forEach(button => button.onclick = () => { state.category = button.dataset.focusCategory; state.allMisses = false; state.trainMessage = ''; refresh(); });

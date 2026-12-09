@@ -24,3 +24,28 @@
 .training-review-topics { display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin:12px 0 16px; font-size:11px; color:#728064; }
 .training-topic-pill { display:inline-block; border:1px solid #d4ddc6; border-radius:999px; padding:4px 9px; background:#edf2e4; color:#526b3c; font-size:11px; line-height:1.25; }
 @media (max-width:900px) { .training-topic-charts { grid-template-columns:minmax(0,1fr); gap:12px; } .training-topic-chart { height:310px; } }
+
+.training-remediation { max-width: 64rem; }
+.training-remediation-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: 1px;
+  padding: 1px;
+  margin: 0 0 16px;
+  background: #dce3d0;
+  border-radius: 7px;
+  overflow: hidden;
+}
+.training-remediation-facts > div { background: #f3f5eb; padding: 13px 15px; min-width: 0; }
+.training-remediation-facts dt { color: #647357; font-size: 11px; line-height: 1.4; }
+.training-remediation-facts dd { margin: 5px 0 0; color: #354934; font-size: 14px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.training-remediation > .tiny-note { line-height: 1.65; }
+.training-remediation-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin-top: 20px; }
+.training-remediation-actions button { margin: 0; min-height: 44px; }
+.training-remediation-actions .secondary-button { background: #f0f3e7; color: #425b36; border: 1px solid #d6dfca; }
+.training-remediation-actions .secondary-button:hover { background: #e7eddd; }
+.training-remediation-actions button:disabled { opacity: .48; cursor: not-allowed; }
+@media (max-width: 500px) {
+  .training-remediation-actions button { flex: 1; }
+  .training-remediation-actions #trainingStart { flex-basis: 100%; }
+}

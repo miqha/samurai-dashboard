@@ -11,7 +11,9 @@
   const safeUrl = value => /^https?:\/\//i.test(String(value || '')) ? String(value) : '';
   const block = value => e(value).replace(/\n/g, '<br>');
   const key = 'samurai-training-session-v1', historyKey = 'samurai-training-history-v1', configKey = 'samurai-training-config-v1';
+  const mistakesKey = 'samurai-training-mistakes-v1', mistakesTolerance = .5;
   let context, mount, pool = [], session = null, history = [], restored = false, initialized = false, sound = true, audio = null, storageWarning = false, resultSession = null, active = false, hasSavedConfig = false, defaultDifficultyResolved = false;
+  let mistakesConfig = null;
   let config = { author: 'all', topic: 'all', format: 'kvrm', difficulty: null, anyDifficulty: false, tolerance: 1, count: 10, excludeSeen: true };
   function load(storageKey, fallback) { try { const raw = root.localStorage.getItem(storageKey); return raw ? JSON.parse(raw) : fallback; } catch (_) { return fallback; } }
   function save(storageKey, value) { try { root.localStorage.setItem(storageKey, JSON.stringify(value)); return true; } catch (_) { storageWarning = true; const notice = mount && mount.querySelector('#trainingStorageNotice'); if (notice) { notice.hidden = false; notice.textContent = 'Браузер не смог сохранить тренировку. Результаты доступны до закрытия страницы; скачайте их после завершения.'; } return false; } }
@@ -26,7 +28,15 @@
     initialized = true;
     const saved = load(key, null); if (C.validSession(saved)) { session = saved; restored = true; C.advance(session, Date.now()); persist(); }
     history = load(historyKey, []); history = Array.isArray(history) ? history.filter(C.validSession).slice(0, 12) : [];
-    const previous = load(configKey, null); if (previous && typeof previous === 'object' && !Array.isArray(previous)) { config = { ...config, ...previous }; hasSavedConfig = true; }
+    const previous = load(configKey, null);
+    mistakesConfig = mistakesSetup(load(mistakesKey, null));
+    if (previous?.focusKind === 'mistakes') {
+      mistakesConfig ||= mistakesSetup(previous);
+      save(mistakesKey, mistakesConfig);
+      save(configKey, null);
+    } else if (previous && typeof previous === 'object' && !Array.isArray(previous)) {
+      config = { ...config, ...previous }; hasSavedConfig = true;
+    }
     if (![.5, 1, 2].includes(config.tolerance)) config.tolerance = 1;
     if (![5, 10, 15, 24, 36].includes(config.count)) config.count = 10;
     config.registrationId = String(config.registrationId || ''); config.includePastRegistrations = config.includePastRegistrations === true;
@@ -86,7 +96,7 @@
     mount.innerHTML = `<div id="trainingLive" class="sr-only" role="status" aria-live="polite"></div><div id="trainingStorageNotice" class="notice"${storageWarning ? '' : ' hidden'}>Браузер не смог сохранить тренировку. Результаты доступны до закрытия страницы; скачайте их после завершения.</div><div id="trainingContent"></div>`;
     const target = mount.querySelector('#trainingContent');
     if (resultSession) { drawResults(target, resultSession); return; }
-    if (!session) { drawSetup(target); return; }
+    if (!session) { if (mistakesConfig) drawMistakesSetup(target); else drawSetup(target); return; }
     if (session.status === 'results') { drawResults(target, session); return; }
     if (session.status === 'complete') { drawComplete(target); return; }
     drawQuestion(target);
@@ -141,43 +151,88 @@
     const topic = topicTaxonomy().find(t => t.id === String(id));
     if (!topic) return { accepted: false, reason: 'unavailable_topic' };
     if (session) remember();
+    clearMistakes();
     config = { ...config, topic: topic.id, topicLabel: topic.label };
-    // Keep author, package difficulty and exact remediation/registration IDs.
-    // A topic narrows those selections instead of replacing them.
+    // A topic narrows the ordinary author or registration selection.
     session = null; resultSession = null; save(key, null); hasSavedConfig = true; save(configKey, config);
     if (mount && isVisible()) draw();
     return { accepted: true };
   }
+  function mistakesSetup(preset) {
+    const r = preset?.remediation;
+    if (preset?.focusKind !== 'mistakes' || !Array.isArray(preset.questionIds) || r?.tournamentId == null || !r.categoryKey) return null;
+    const difficulty = finite(r.trueDL) && r.trueDL >= 0 && r.trueDL <= 10 ? r.trueDL : null;
+    const remediation = {
+      tournamentId: String(r.tournamentId), tournamentName: String(r.tournamentName || '').slice(0, 300),
+      categoryKey: String(r.categoryKey).slice(0, 100), categoryLabel: String(r.categoryLabel || preset.focusLabel || '').slice(0, 160),
+      trueDL: difficulty, teamRate: finite(r.teamRate) ? r.teamRate : null,
+      fieldRate: finite(r.fieldRate) ? r.fieldRate : null, questions: finite(r.questions) ? r.questions : null
+    };
+    return {
+      author: 'all', topic: 'all', format: 'kvrm', difficulty, anyDifficulty: false, tolerance: mistakesTolerance,
+      count: 10, excludeSeen: true, questionIds: [...new Set(preset.questionIds.map(String))], remediation,
+      focusKind: 'mistakes', focusLabel: String(preset.focusLabel || remediation.categoryLabel).slice(0, 160),
+      focusDescription: String(preset.focusDescription || '').slice(0, 1800)
+    };
+  }
+  function clearMistakes() {
+    if (!mistakesConfig) return;
+    mistakesConfig = null;
+    save(mistakesKey, null);
+  }
   function prepareFocus(preset) {
     initialize();
     if (session && !['complete', 'results'].includes(session.status)) return { accepted: false, reason: 'active_session' };
-    const ids = preset && Array.isArray(preset.questionIds) ? [...new Set(preset.questionIds.map(String))] : [];
-    if (!ids.length) return { accepted: false, reason: 'empty_selection' };
-    const authors = Array.isArray(preset.authors) ? [...new Set(preset.authors.map(String))] : [];
-    config = { ...C.registrationConfig(null, config), author: 'all', questionIds: ids, focusLabel: String(preset.focusLabel || 'Вопросы выбранных авторов').slice(0, 160), format: 'kvrm', difficulty: null, anyDifficulty: true, count: 10, excludeSeen: true };
-    if (authors.length) config.authors = authors;
-    config.focusKind = preset.focusKind === 'mistakes' ? 'mistakes' : 'authors';
-    config.focusDescription = String(preset.focusDescription || 'Вопросы выбранных авторов; формы и темы могут различаться. Исключены точно сопоставленные сыгранные вопросы команды.').slice(0, 1800);
-    if (preset.focusKind === 'mistakes' && preset.remediation && typeof preset.remediation === 'object') {
-      const r = preset.remediation;
-      config.remediation = { tournamentId: String(r.tournamentId || ''), tournamentName: String(r.tournamentName || '').slice(0, 300), categoryKey: String(r.categoryKey || '').slice(0, 100), categoryLabel: String(r.categoryLabel || '').slice(0, 160), teamRate: finite(r.teamRate) ? r.teamRate : null, fieldRate: finite(r.fieldRate) ? r.fieldRate : null, questions: finite(r.questions) ? r.questions : null };
+    if (preset?.focusKind === 'mistakes') {
+      const setup = mistakesSetup(preset);
+      if (!setup) return { accepted: false, reason: 'empty_selection' };
+      mistakesConfig = setup;
+      save(mistakesKey, mistakesConfig);
+    } else {
+      const ids = Array.isArray(preset?.questionIds) ? [...new Set(preset.questionIds.map(String))] : [];
+      if (!ids.length) return { accepted: false, reason: 'empty_selection' };
+      clearMistakes();
+      const authors = Array.isArray(preset.authors) ? [...new Set(preset.authors.map(String))] : [];
+      config = { ...C.registrationConfig(null, config), author: 'all', questionIds: ids, focusLabel: String(preset.focusLabel || 'Вопросы выбранных авторов').slice(0, 160), format: 'kvrm', difficulty: null, anyDifficulty: true, count: 10, excludeSeen: true };
+      if (authors.length) config.authors = authors;
+      config.focusKind = 'authors';
+      config.focusDescription = String(preset.focusDescription || 'Вопросы выбранных авторов; формы и темы могут различаться. Исключены точно сопоставленные сыгранные вопросы команды.').slice(0, 1800);
+      hasSavedConfig = true;
+      save(configKey, config);
     }
-    session = null; resultSession = null; save(key, null); hasSavedConfig = true; save(configKey, config);
+    if (session) remember();
+    session = null; resultSession = null; save(key, null);
     if (mount && isVisible()) draw();
     return { accepted: true };
   }
   function registrationPreset() { return C.registrations(registrationData(), Date.now(), true).find(t => String(t.tournamentId) === String(config.registrationId)); }
   function focusPresetMarkup() {
-    const link = '<a class="training-inline" href="#focus" data-view="focus">Открыть «Фокус команды»</a>';
+    const link = '<a class="training-inline" href="#focus" data-view="focus" data-scroll-target="focusMistakesRoot">Открыть «Фокус команды»</a>';
     if (!config.focusLabel) {
       return `<div class="notice training-focus"><strong>Работа над ошибками</strong><p>Выберите сыгранный турнир и категорию вопросов во «Фокусе команды».</p>${link}</div>`;
     }
-    const mistakes = config.focusKind === 'mistakes';
-    const tournament = mistakes && config.remediation?.tournamentName;
-    const label = (mistakes && config.remediation?.categoryLabel) || config.focusLabel;
-    const title = mistakes ? 'Работа над ошибками' : 'Подборка из «Фокуса команды»';
     const description = config.focusDescription || 'Подборка содержит вопросы выбранных авторов. Исключены точно сопоставленные сыгранные вопросы команды.';
-    return `<div class="notice training-focus"><strong>${title} · ${e(label)}</strong>${tournament ? `<p>${e(tournament)}</p>` : ''}<p>${e(description)}</p><div class="training-focus-actions">${link}<button type="button" class="training-inline" id="trainingClearFocus">Снять подборку</button></div></div>`;
+    return `<div class="notice training-focus"><strong>Подборка из «Фокуса команды» · ${e(config.focusLabel)}</strong><p>${e(description)}</p><div class="training-focus-actions">${link}<button type="button" class="training-inline" id="trainingClearFocus">Снять подборку</button></div></div>`;
+  }
+  function mistakesCandidates(setup) {
+    return finite(setup.difficulty) ? C.candidates(pool, setup, seenIds()) : [];
+  }
+  function drawMistakesSetup(target) {
+    const setup = mistakesConfig, r = setup.remediation;
+    const available = mistakesCandidates(setup), hasDifficulty = finite(setup.difficulty);
+    const difficulty = hasDifficulty ? `${num(setup.difficulty, 6)} ± ${num(setup.tolerance, 1)}` : 'Не опубликован';
+    const note = !hasDifficulty ? 'В подборке нет trueDL. Нажмите «Править», чтобы обновить выбор или указать другой турнир.'
+      : !available.length ? 'В этой категории и диапазоне нет новых вопросов. Выберите другую категорию или турнир.'
+      : `Доступно: ${counted(available.length, 'вопрос', 'вопроса', 'вопросов')}. В тренировке: ${Math.min(setup.count, available.length)}.`;
+    target.innerHTML = `<article class="panel training-remediation">
+      <div class="panel-head"><h3>Работа над ошибками</h3></div>
+      <dl class="training-remediation-facts"><div><dt>Турнир</dt><dd>${e(r.tournamentName)}</dd></div><div><dt>Категория</dt><dd>${e(r.categoryLabel)}</dd></div><div><dt>Сложность пакетов · trueDL</dt><dd>${e(difficulty)}</dd></div></dl>
+      <p class="tiny-note" id="trainingAvailability">${e(note)}</p>
+      <div class="training-remediation-actions"><button id="trainingResetMistakes" class="button secondary-button" type="button">Сбросить</button><button id="trainingEditMistakes" class="button secondary-button" type="button">Править</button><button id="trainingStart" class="training-primary" type="button"${available.length ? '' : ' disabled'}>Начать</button></div>
+    </article>`;
+    mount.querySelector('#trainingResetMistakes').onclick = () => { clearMistakes(); draw(); mount.querySelector('#trainingAuthor')?.focus?.(); };
+    mount.querySelector('#trainingEditMistakes').onclick = () => context.onEditMistakes?.(r);
+    mount.querySelector('#trainingStart').onclick = () => startSession(mistakesCandidates(setup), setup);
   }
   function registrationMarkup() {
     const rows = C.registrations(registrationData(), Date.now(), config.includePastRegistrations);
@@ -210,7 +265,7 @@
     const difficultyNote = difficulties.length ? `В каталоге trueDL ${difficulties.length <= 5 ? difficulties.map(value => num(value, 2)).join(' · ') : `${num(difficulties[0], 2)}–${num(difficulties.at(-1), 2)}`}.${finite(context.recommendedDifficulty) ? ` Ориентир сыгранных вами пакетов: ${num(context.recommendedDifficulty, 2)}.` : ''}` : '';
     target.innerHTML = `<article class="training-hero"><div><div class="eyebrow">ДОДЗЁ · 60 + 10 СЕКУНД</div><h3>Следующий вопрос —<br>ваш следующий шаг<span>.</span></h3><p>Выберите автора и сложность пакетов. Прочитайте вопрос, запустите минуту отдельной кнопкой, сдавайте ответы и разбирайте тренировку после финиша.</p><div class="training-badges"><span>Сигнал на 50-й секунде</span><span>Сигнал на 60-й</span><span>10 секунд на сдачу</span></div></div><div class="training-hero-mark" aria-hidden="true">稽<small>ПРАКТИКА</small></div></article>
       <article class="panel"><div class="panel-head"><div><div class="eyebrow muted">СОБЕРИТЕ СВОЮ ТРЕНИРОВКУ</div><h3>Точность начинается с выбора</h3></div><span class="pill">Вопросов: ${num(pool.length)} · Пакетов: ${num(packages)}</span></div><p class="tiny-note training-catalog-coverage">${e(catalogLabel)}${coverageLabel ? ` · ${e(coverageLabel)}` : ''}. Загружено ${num(pool.length)} вопросов из ${num(packages)} пакетов${finite(coverage.questions) && coverage.questions !== pool.length ? `; в каталоге источника ${num(coverage.questions)} вопросов` : ''}. trueDL известен для ${num(knownDifficultyQuestions)} вопросов.${finite(coverage.unavailableForTraining) && coverage.unavailableForTraining > 0 ? ` Без опубликованного текста/ответа: ${num(coverage.unavailableForTraining)} — недоступны для тренировки.` : ''}</p>${!pool.length ? `<div class="notice training-unavailable"><strong>Вопросы пока не загружены</strong><p>В локальном каталоге пока нет опубликованных вопросов GotQuestions. Обновите данные кнопкой вверху страницы. ${e(meta.statusMessage || meta.message || '')}</p><p>Тренировку можно начать после загрузки реальных вопросов. ${safeUrl(meta.source) ? `<a href="${e(meta.source)}" target="_blank" rel="noopener">Открыть источник ↗</a>` : '<a href="https://gotquestions.online/" target="_blank" rel="noopener">Открыть GotQuestions ↗</a>'}</p></div>` : ''}
-      ${focusPresetMarkup()}${registrationMarkup()}<div class="training-setup"><label>Автор вопросов<select id="trainingAuthor"><option value="all">${config.focusLabel ? (config.focusKind === 'mistakes' ? 'Все авторы категории' : 'Авторы подборки') : config.registrationId ? 'Авторы заявки' : 'Все авторы'}</option>${authors.map(a => `<option value="${e(a.id)}">${e(a.name)} · ${a.questions}</option>`).join('')}</select></label>${topics.length || topicUnavailable ? `<label>Тема вопроса<select id="trainingTopic"><option value="all">Все темы</option>${topicUnavailable ? `<option value="${e(config.topic)}">${e(config.topicLabel || config.topic)} · нет в текущем словаре</option>` : ''}${topics.map(t => `<option value="${e(t.id)}">${e(t.label)} · ${num(t.trainingCount)}</option>`).join('')}</select></label>` : ''}<label>Формат<select id="trainingFormat"><option value="kvrm">ЧГК</option><option value="all">Все, включая СИ</option></select></label><label>Сложность пакетов · trueDL<input id="trainingDifficulty" type="number" step="0.1" min="-5" max="20" value="${e(config.difficulty)}"${config.anyDifficulty ? ' disabled' : ''}></label><label>Близость сложности<select id="trainingTolerance"><option value="0.5">± 0,5 trueDL</option><option value="1">± 1 trueDL</option><option value="2">± 2 trueDL</option></select></label><label>Вопросов<select id="trainingCount">${[5, 10, 15, 24, 36].map(n => `<option value="${n}">${counted(n, 'вопрос', 'вопроса', 'вопросов')}</option>`).join('')}</select></label></div>
+      ${focusPresetMarkup()}${registrationMarkup()}<div class="training-setup"><label>Автор вопросов<select id="trainingAuthor"><option value="all">${config.focusLabel ? 'Авторы подборки' : config.registrationId ? 'Авторы заявки' : 'Все авторы'}</option>${authors.map(a => `<option value="${e(a.id)}">${e(a.name)} · ${a.questions}</option>`).join('')}</select></label>${topics.length || topicUnavailable ? `<label>Тема вопроса<select id="trainingTopic"><option value="all">Все темы</option>${topicUnavailable ? `<option value="${e(config.topic)}">${e(config.topicLabel || config.topic)} · нет в текущем словаре</option>` : ''}${topics.map(t => `<option value="${e(t.id)}">${e(t.label)} · ${num(t.trainingCount)}</option>`).join('')}</select></label>` : ''}<label>Формат<select id="trainingFormat"><option value="kvrm">ЧГК</option><option value="all">Все, включая СИ</option></select></label><label>Сложность пакетов · trueDL<input id="trainingDifficulty" type="number" step="0.1" min="-5" max="20" value="${e(config.difficulty)}"${config.anyDifficulty ? ' disabled' : ''}></label><label>Близость сложности<select id="trainingTolerance"><option value="0.5">± 0,5 trueDL</option><option value="1">± 1 trueDL</option><option value="2">± 2 trueDL</option></select></label><label>Вопросов<select id="trainingCount">${[5, 10, 15, 24, 36].map(n => `<option value="${n}">${counted(n, 'вопрос', 'вопроса', 'вопросов')}</option>`).join('')}</select></label></div>
       <p class="tiny-note training-difficulty-note">${e(difficultyNote)}</p><div class="training-setup-bottom"><label class="training-checkbox"><input type="checkbox" id="trainingAnyDifficulty"${config.anyDifficulty ? ' checked' : ''}> Все сложности, включая неизвестную</label><label class="training-checkbox"><input type="checkbox" id="trainingExcludeSeen"${config.excludeSeen ? ' checked' : ''}> Не повторять вопросы из моей истории</label><label class="training-checkbox"><input type="checkbox" id="trainingSound"${sound ? ' checked' : ''}> Звуковые сигналы</label><button id="trainingSoundTest" class="training-inline" type="button">Проверить звук ♪</button></div><div class="training-start-row"><div><b id="trainingAvailability"></b><p class="tiny-note">trueDL описывает весь пакет; используется официальный trueDL турнира с наибольшим числом команд из записей GotQuestions. У отдельного вопроса может быть другая сложность. Вопросы выбираются случайно.</p></div><button id="trainingStart" class="training-primary" type="button">Начать тренировку <span>↗</span></button></div><p class="tiny-note">Ответы не раскрываются до завершения тренировки. Совпадения проверяются только по точным вариантам; спорные ответы вы оцениваете сами. Перед каждым вопросом таймер ждёт нажатия «Начать отсчёт». После запуска он продолжает идти при смене вкладки. ${meta.updatedAt ? `Каталог: ${e(new Date(meta.updatedAt).toLocaleDateString('ru-RU'))}.` : ''}</p>${pool.length && meta.source ? `<p class="tiny-note">${e(meta.source)}. ${catalogSourceUrl ? `<a class="training-inline" href="${e(catalogSourceUrl)}" target="_blank" rel="noopener">Открыть каталог ↗</a>` : ''}</p>` : ''}</article>
       <div id="trainingTopicsRoot"></div><article class="panel"><div class="panel-head"><div><div class="eyebrow muted">ВАШИ ПРЕДЫДУЩИЕ ПОДХОДЫ</div><h3>История тренировок</h3></div><span class="pill">В этом браузере · последние 12</span></div>${historyMarkup()}</article>`;
     const authorNode = mount.querySelector('#trainingAuthor'); authorNode.value = authors.some(a => a.id === config.author) ? config.author : 'all'; config.author = authorNode.value;
@@ -254,8 +309,12 @@
   }
   function start() {
     updateAvailability(true); if (mount.querySelector('#trainingStart').disabled) return; if (!config.anyDifficulty && !finite(config.difficulty)) return;
-    const available = C.candidates(pool, config, seenIds()); if (!available.length) return;
-    unlockAudio(); session = C.createSession(available, config, Date.now()); restored = false; resultSession = null; persist(); draw(); announce('Вопрос открыт для чтения. Нажмите «Начать отсчёт», когда закончите читать.');
+    startSession(C.candidates(pool, config, seenIds()), config);
+  }
+  function startSession(available, setup) {
+    const next = C.createSession(available, setup, Date.now());
+    if (!next) return;
+    unlockAudio(); session = next; restored = false; resultSession = null; persist(); draw(); announce('Вопрос открыт для чтения. Нажмите «Начать отсчёт», когда закончите читать.');
   }
   function mediaMarkup(question, review = false, blurred = false) {
     const media = (question.media || []).filter(m => review || !m.role || ['question', 'handout'].includes(m.role));
@@ -377,5 +436,5 @@
     const summary = { ...C.summary(result), topics: topicStats(pool, C.summary(result).rows) }, payload = { exportedAt: new Date().toISOString(), description: 'Самооценка тренировки. trueDL — сложность пакета; это не официальный перфоманс B.', session: result, summary };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }), url = URL.createObjectURL(blob), a = root.document.createElement('a'); a.href = url; a.download = `samurai-training-${new Date(result.createdAt).toISOString().slice(0, 10)}.json`; a.click(); root.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  root.SamuraiTrainingView = { render, prepareFocus, prepareTopic, setRegistrationData(data) { root.SAMURAI_REGISTRATION_TRAINING = data || {}; if (context) context.registrationData = data || {}; if (mount && !session && !resultSession && isVisible()) draw(); }, setActive(value) { active = Boolean(value); }, hide() { /* Wall-clock deadlines deliberately continue while another view is open. */ } };
+  root.SamuraiTrainingView = { render, prepareFocus, prepareTopic, setRegistrationData(data) { root.SAMURAI_REGISTRATION_TRAINING = data || {}; if (context) context.registrationData = data || {}; if (mount && !session && !resultSession && !mistakesConfig && isVisible()) draw(); }, setActive(value) { active = Boolean(value); }, hide() { /* Wall-clock deadlines deliberately continue while another view is open. */ } };
 })(typeof window !== 'undefined' ? window : globalThis);

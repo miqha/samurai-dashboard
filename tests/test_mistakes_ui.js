@@ -41,7 +41,10 @@ console.log('Latest-game remediation UI: exact category presets, no silent broad
 
 // Selecting a tournament replaces diagnosis, source links and the training preset.
 const secondRow = { ...row, key: 'forms:rhyme', dimension: 'forms', label: 'Рифма', trainingCount: 1, trainingQuestionIds: ['only-second'], preset: { questionIds: ['only-second'], focusKind: 'mistakes', remediation: { tournamentId: 20 } } };
-const secondReport = { ...data, tournament: { id: 20, name: 'Вторая игра', date: '2026-10-01', performance: 700 }, categories: [secondRow], priorities: [secondRow], skippedNewer: [], summary: { ...data.summary, takes: 5 } };
+const savedSelection = { tournamentId: '20', categoryKey: 'handout:with' };
+const emptyPreset = { questionIds: [], focusKind: 'mistakes', remediation: savedSelection };
+const emptyRow = { ...secondRow, key: savedSelection.categoryKey, dimension: 'handout', label: 'С раздаткой', trainingCount: 0, trainingQuestionIds: [], preset: emptyPreset };
+const secondReport = { ...data, tournament: { id: 20, name: 'Вторая игра', date: '2026-10-01', performance: 700 }, categories: [secondRow, emptyRow], priorities: [secondRow], skippedNewer: [], summary: { ...data.summary, takes: 5 } };
 const choices = [{ ...data.tournament, recentPlayed: true, recentPublished: true, publishedAt: '2026-11-12T00:00:00Z' }, { ...secondReport.tournament, recentPlayed: false, recentPublished: true, publishedAt: '2026-11-13T00:00:00Z' }];
 const bundle = { ...data, tournaments: choices, reports: { '10': data, '20': secondReport }, publicationCoverage: { missingPublicationDates: 2 } };
 html = UI.markup(bundle);
@@ -68,6 +71,23 @@ assert.match(mount.html, /value="20" selected/, 'An unavailable selection cannot
 // A filter removing the selected game resolves to the default available choice.
 UI.render({ mount, data: { ...bundle, tournaments: [choices[0]], reports: { '10': data } } });
 assert.match(mount.html, /value="10" selected/);
+// Editing restores a saved tournament and even a category outside the priorities.
+UI.render({ mount, data: bundle, editSelection: savedSelection, onTrain: preset => picked.push(preset) });
+assert.match(mount.html, /value="20" selected/);
+assert.match(mount.html, /<h4>С раздаткой<\/h4>/);
+assert.match(mount.html, /data-mistakes-all checked/);
+assert.match(mount.html, /data-mistakes-train>Открыть подборку/);
+mount.querySelector('[data-mistakes-train]').onclick();
+assert.equal(picked.at(-1), emptyPreset, 'A saved category with no matching questions opens a preview');
+UI.render({ mount, data: bundle });
+assert.match(mount.html, /<h4>С раздаткой<\/h4>/);
+mount.querySelectorAll('[data-mistakes-category]').find(n=>n.dataset.mistakesCategory==='forms:rhyme').onclick();
+assert.match(mount.html, /<h4>Рифма<\/h4>/);
+UI.render({ mount, data: bundle, editSelection: { tournamentId: '20', categoryKey: 'removed' } });
+assert.match(mount.html, /Категории из сохранённой подборки нет/);
+UI.render({ mount, data: bundle, editSelection: { tournamentId: '999', categoryKey: 'removed' } });
+assert.match(mount.html, /Турнир из сохранённой подборки отсутствует/);
+assert.match(mount.html, /aria-describedby="mistakesEditStatus"/);
 // Insufficient field data does not hide the selector for the other games.
 const unavailable = { ...secondReport, available: false, reason: 'Недостаточно ответов соперников' };
 html = UI.markup({ ...bundle, reports: { '10': data, '20': unavailable } }, { tournamentId: '20' });

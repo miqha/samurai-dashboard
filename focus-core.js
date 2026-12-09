@@ -7,8 +7,9 @@
   if (root) root.SamuraiFocusCore = api;
 })(typeof window !== 'undefined' ? window : globalThis, function (Stats) {
   'use strict';
-  const MIN_OPPONENTS = 30, MIN_BAND = 15;
+  const MIN_OPPONENTS = 30, MIN_BAND = 15, REMEDIATION_TOLERANCE = .5;
   const numeric = x => typeof x === 'number' && Number.isFinite(x);
+  const validTrueDL = x => numeric(x) && x >= 0 && x <= 10;
   const mean = a => a.length ? a.reduce((s, x) => s + x, 0) / a.length : null;
   const median = a => { const s = a.slice().sort((x, y) => x - y), n = s.length; return n ? (s[Math.floor((n - 1) / 2)] + s[Math.ceil((n - 1) / 2)]) / 2 : null; };
   const unique = a => [...new Set(a)];
@@ -168,6 +169,19 @@
     rows.sort((a, b) => b.teamsCount - a.teamsCount || (numeric(a.sourceIndex) ? a.sourceIndex : Infinity) - (numeric(b.sourceIndex) ? b.sourceIndex : Infinity));
     return rows.length ? rows[0].correctAnswers / rows[0].teamsCount : null;
   }
+  function tournamentDifficulties(data) {
+    const result = new Map();
+    for (const t of Array.isArray(data?.tournaments) ? data.tournaments : []) {
+      if (t?.id == null) continue;
+      const id = String(t.id), value = validTrueDL(t.trueDL) ? t.trueDL : null;
+      // Only the observed value from the exact played tournament is eligible.
+      // A forecast, a conflicting duplicate or another game's value cannot
+      // silently turn an unavailable remediation band into an arbitrary one.
+      if (!result.has(id)) result.set(id, value);
+      else if (result.get(id) !== value) result.set(id, null);
+    }
+    return result;
+  }
   function remediationPool(data, playedData) {
     const packages = new Map((data?.packages || []).map(p => [String(p.id), p]));
     const playedIds = new Set((playedData?.questions || []).filter(q => q?.questionId != null).map(q => String(q.questionId)));
@@ -185,10 +199,10 @@
       const hasMedia = (q.media || []).some(m => ['question', 'handout'].includes(m?.role) && typeof m.url === 'string' && m.url.trim());
       if (q.flags?.missingAnswer || q.flags?.takenDown || typeof q.answer !== 'string' || !q.answer.trim() || !(typeof q.text === 'string' && q.text.trim()) && !hasMedia) continue;
       playable++;
-      const c = q.classification, rate = publishedQuestionRate(q);
+      const c = q.classification, rate = publishedQuestionRate(q), trueDL = validTrueDL(p.trueDl) ? p.trueDl : null;
       if (c && labels.format[c.format] && labels.handout[c.handout] && Array.isArray(c.forms)) classified++;
       if (rate !== null) withPublishedRate++;
-      result.push({ id, classification: c || null, fieldRate: rate });
+      result.push({ id, classification: c || null, fieldRate: rate, trueDL });
     }
     return { questions: result, coverage: { playableNewQuestions: playable, classifiedNewQuestions: classified, questionsWithPublishedRate: withPublishedRate,
       linkedPlayedPackages: playedPacks.size, minOpponents: MIN_OPPONENTS } };
@@ -206,6 +220,7 @@
   }
   function mistakesReport(tournament, games, dated, comparable, allDetails, pool, safeTournament, mappedIds) {
     const id = tournament ? String(tournament.id) : null;
+    const trueDL = safeTournament(tournament)?.trueDL ?? null;
     const rows = tournament ? comparable.filter(q => String(q.tournamentId) === id && exactSource(q.source)) : [];
     const known = tournament ? allDetails.filter(q => String(q.tournamentId) === id && (q.result === 0 || q.result === 1)) : [];
     const summary = tally(rows), overallGap = rows.length ? summary.teamRate - summary.fieldRate : null;
@@ -223,6 +238,9 @@
     const categories = [...groups.values()].map(g => {
       const counts = tally(g.rows), gap = counts.teamRate - counts.fieldRate, weak = gap < -1e-12 && counts.misses > 0;
       const practice = pool.questions.filter(q => {
+        // Narrow before counting and serializing IDs, so the category's
+        // advertised practice pool is the one the training screen can offer.
+        if (trueDL === null || q.trueDL === null || Math.abs(q.trueDL - trueDL) > REMEDIATION_TOLERANCE + 1e-10) return false;
         if (g.dimension === 'difficulty') {
           const b = bands.find(b => b.id === g.id);
           return q.fieldRate !== null && q.fieldRate >= b.min && q.fieldRate < b.max;
@@ -230,9 +248,13 @@
         return g.dimension === 'forms' ? Array.isArray(q.classification?.forms) && q.classification.forms.includes(g.id) : q.classification?.[g.dimension] === g.id;
       });
       const ids = practice.map(q => q.id);
-      const explanation = g.dimension === 'difficulty'
+      const categoryExplanation = g.dimension === 'difficulty'
         ? 'Новые вопросы той же категории опубликованной доли взятия GotQuestions, минимум 30 команд; для каждого выбрана самая большая опубликованная выборка. Состав и сила поля могли отличаться. Это доля взятия вопроса, не trueDL пакета.'
-        : 'Новые вопросы с тем же признаком в опубликованном тексте и инструкциях GotQuestions. Только точное совпадение категории; сложность пакетов может отличаться.';
+        : 'Новые вопросы с тем же признаком в опубликованном тексте и инструкциях GotQuestions. Только точное совпадение категории.';
+      const difficultyExplanation = trueDL === null
+        ? 'Фактический trueDL сыгранного турнира отсутствует. Подборка недоступна: прогноз сложности не используется.'
+        : 'Только пакеты с фактическим trueDL в пределах ±0,5 от сыгранного турнира (' + trueDL.toLocaleString('ru-RU', { maximumFractionDigits: 5 }) + '). Неизвестная сложность исключена.';
+      const explanation = categoryExplanation + ' ' + difficultyExplanation;
       const focusLabel = tournament.name + ' · ' + g.label;
       return { key: g.key, dimension: g.dimension, id: g.id, label: g.label, ...counts, gap,
         deficit: g.rows.reduce((s, q) => s + q.fieldRate - q.result, 0), relativeGap: gap - overallGap,
@@ -241,7 +263,8 @@
         trainingLabel: 'Тренировать категорию', trainingExplanation: explanation,
         preset: { questionIds: ids.slice(), authors: [], focusLabel, focusKind: 'mistakes', focusDescription: explanation,
           remediation: { tournamentId: tournament.id, tournamentName: tournament.name, categoryKey: g.key,
-            categoryLabel: g.label, teamRate: counts.teamRate, fieldRate: counts.fieldRate, questions: counts.questions } } };
+            categoryLabel: g.label, trueDL,
+            teamRate: counts.teamRate, fieldRate: counts.fieldRate, questions: counts.questions } } };
     }).sort((a, b) => b.deficit - a.deficit || b.questions - a.questions || a.key.localeCompare(b.key));
     return { available: rows.length > 0, reason: !tournament ? 'В выбранных играх ещё нет точного сопоставления вопросов с опубликованным пакетом GotQuestions.'
       : !rows.length ? 'У выбранного турнира нет вопросов с известным ответом команды и минимум 30 известными ответами соперников.' : null,
@@ -253,7 +276,8 @@
       summary: { ...summary, gap: overallGap }, categories, priorities: categories.filter(g => g.priorityEligible),
       trainingCoverage: pool.coverage, minimumPriorityQuestions: 3, smallSampleBelow: 5 };
   }
-  function mistakesOf(games, comparable, allDetails, playedData, trainingData) {
+  function mistakesOf(games, comparable, allDetails, playedData, trainingData, difficultyData) {
+    const difficulties = tournamentDifficulties(difficultyData);
     const descendingId = (a, b) => String(b.id).localeCompare(String(a.id), 'en', { numeric: true });
     const dated = games.filter(t => dateOf(t) && Number.isFinite(Date.parse(t.date))).slice()
       .sort((a, b) => Date.parse(b.date) - Date.parse(a.date) || descendingId(a, b));
@@ -267,7 +291,7 @@
     const recentPublished = eligible.filter(t => publication.get(String(t.id))).sort((a, b) =>
       Date.parse(publication.get(String(b.id))) - Date.parse(publication.get(String(a.id))) || descendingId(a, b)).slice(0, 3);
     const playedIds = new Set(recentPlayed.map(t => String(t.id))), publishedIds = new Set(recentPublished.map(t => String(t.id)));
-    const safeTournament = t => t ? { id: t.id, name: t.name, date: dateOf(t), performance: performance(t),
+    const safeTournament = t => t ? { id: t.id, name: t.name, date: dateOf(t), performance: performance(t), trueDL: difficulties.get(String(t.id)) ?? null,
       url: 'https://rating.chgk.info/tournament/' + encodeURIComponent(String(t.id)),
       publishedAt: publication.get(String(t.id)) || null, recentPlayed: playedIds.has(String(t.id)), recentPublished: publishedIds.has(String(t.id)) } : null;
     const choices = [...new Map([...recentPlayed, ...recentPublished].map(t => [String(t.id), t])).values()];
@@ -300,7 +324,7 @@
       matchedGames: unique(mapped.map(q => String(q.tournamentId))).length, unmatchedGames: games.length - unique(mapped.map(q => String(q.tournamentId))).length,
       conflictingMetadata: details.filter(q => meta.conflicts.has(keyOf(q))).length, minOpponents: MIN_OPPONENTS },
       atlas: atlasOf(games, comparable), opportunities: opportunitiesOf(comparable, trainingIndex(o.trainingData, o.playedData)), rhythm: rhythmOf(comparable, games),
-      mistakes: mistakesOf(games, comparable, details, o.playedData, o.trainingData),
+      mistakes: mistakesOf(games, comparable, details, o.playedData, o.trainingData, o.difficultyData),
       rareWins: { ...tally(rareRows), items: rareRows.filter(q => q.result === 1).sort((a, b) => a.fieldRate - b.fieldRate || String(b.date).localeCompare(String(a.date))).map(safeQuestion) },
       performance: { games: timeline.length, meanB: mean(timeline.map(t => t.performance)), medianB: median(timeline.map(t => t.performance)), timeline } };
   }

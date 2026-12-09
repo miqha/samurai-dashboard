@@ -52,6 +52,14 @@ assert.equal(r.rareWins.questions, 36);
 assert.equal(r.rareWins.items.length, 18);
 assert.equal(JSON.stringify(r).includes('СЕКРЕТ'), false, 'Focus payloads never expose text, answer or classification quotes');
 assert.equal(JSON.stringify({ games, sources, training }), snapshot, 'Inputs are immutable');
+const difficulties = { tournaments: [{ id: 12, trueDL: 0, difficultyForecast: 8 }] };
+const difficultySnapshot = JSON.stringify(difficulties);
+const withDifficulty = Focus.build({ selected: games, playedData: sources, trainingData: training, difficultyData: difficulties });
+assert.equal(withDifficulty.mistakes.tournament.trueDL, 0, 'Remediation receives observed difficulty through the public build input');
+for (const section of ['coverage', 'atlas', 'opportunities', 'rhythm', 'rareWins', 'performance']) {
+  assert.deepEqual(withDifficulty[section], r[section], 'Adding remediation difficulty must not alter other focus analytics: ' + section);
+}
+assert.equal(JSON.stringify(difficulties), difficultySnapshot, 'The external difficulty snapshot remains immutable');
 
 // Bounds are exact, the opposing field is question weighted, and unknown / canceled
 // answers never become misses. Less than 30 known opponents is not an opportunity.
@@ -118,7 +126,8 @@ const project = path.join(__dirname, '..');
 const history = JSON.parse(fs.readFileSync(path.join(project, 'data/dashboard.json')));
 const played = JSON.parse(fs.readFileSync(path.join(project, 'data/played-questions.json')));
 const bank = JSON.parse(fs.readFileSync(path.join(project, 'data/training.json')));
-const actual = Focus.build({ selected: history.tournaments, playedData: played, trainingData: bank });
+const actualDifficulty = JSON.parse(fs.readFileSync(path.join(project, 'data/team-difficulty.json')));
+const actual = Focus.build({ selected: history.tournaments, playedData: played, trainingData: bank, difficultyData: actualDifficulty });
 assert.ok(actual.coverage.comparableQuestions > 1000);
 assert.ok(actual.opportunities.summary.misses > 10);
 assert.ok(actual.atlas.available);

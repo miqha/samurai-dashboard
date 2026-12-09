@@ -243,18 +243,32 @@ focusedReload.render(); focusedReload.click('trainingClearFocus');
 assert.equal(focusedReload.node('trainingAuthor').disabled, false);
 assert.equal(JSON.parse(focusedReload.storage.get('samurai-training-config-v1')).questionIds, undefined);
 assert.equal(focusedReload.history().length, 1, 'Completed approaches are preserved');
-// Category practice preserves its exact whitelist and context through setup/results.
-const mistakeEnv = environment();
-assert.equal(mistakeEnv.runtime.SamuraiTrainingView.prepareFocus({ questionIds: ['q2','q4'], authors: [], focusKind: 'mistakes', focusLabel: 'Дуплеты', focusDescription: 'Только подтверждённые дуплеты из нового пакета.', remediation: { tournamentId: 10, tournamentName: 'Последний турнир', categoryKey: 'format:duplet', categoryLabel: 'Дуплеты', teamRate: 0, fieldRate: .4, questions: 4 } }).accepted, true);
+// The category screen is read-only and applies the exact source difficulty at launch.
+let mistakeEnv = environment(); mistakeEnv.render();
+mistakeEnv.change('trainingDifficulty', '7'); mistakeEnv.change('trainingTolerance', '2'); mistakeEnv.change('trainingCount', '15');
+const mistakePreset = { questionIds: ['q2', 'q3', 'q4', 'q5'], focusKind: 'mistakes', focusLabel: 'Дуплеты', remediation: { tournamentId: 10, tournamentName: 'Последний турнир', categoryKey: 'format:duplet', categoryLabel: 'Дуплеты', trueDL: 5.25, teamRate: 0, fieldRate: .4, questions: 4 } };
+const practiceBank = [{ trueDl: 5.25 }, { trueDl: 4.75 }, { trueDl: 5.75001 }, { trueDl: 5.75 }, { trueDl: null }];
+const withPracticeBank = test => test.options.data.questions.forEach((question, i) => Object.assign(question.package, practiceBank[i]));
+withPracticeBank(mistakeEnv);
+assert.equal(mistakeEnv.runtime.SamuraiTrainingView.prepareFocus(mistakePreset).accepted, true);
+mistakeEnv = environment(mistakeEnv.storage); withPracticeBank(mistakeEnv);
+let editing;
+mistakeEnv.options.onEditMistakes = selection => { editing = selection; };
 mistakeEnv.render();
-assert.match(mistakeEnv.mount.textContent, /Работа над ошибками · Дуплеты/);
-assert.match(mistakeEnv.mount.textContent, /Последний турнир/);
-assert.equal(mistakeEnv.mount.querySelector('[data-view="focus"]').getAttribute('href'), '#focus');
-assert.match(mistakeEnv.mount.textContent, /Только подтверждённые дуплеты/);
-assert.doesNotMatch(mistakeEnv.mount.textContent, /Вопросы выбранных авторов; формы и темы могут различаться/);
+assert.match(mistakeEnv.mount.textContent, /Работа над ошибками.*Последний турнир.*Дуплеты.*5,25 ± 0,5/s);
+assert.deepEqual(mistakeEnv.mount.querySelectorAll('button').map(button => button.textContent), ['Сбросить', 'Править', 'Начать']);
+assert.equal(mistakeEnv.mount.querySelectorAll('input').length + mistakeEnv.mount.querySelectorAll('select').length, 0);
+mistakeEnv.click('trainingEditMistakes');
+assert.equal(editing.tournamentId, '10'); assert.equal(editing.categoryKey, 'format:duplet');
+assert.equal(mistakeEnv.session(), null);
 assert.match(mistakeEnv.node('trainingAvailability').textContent, /Доступно: 2/);
-mistakeEnv.begin();
+mistakeEnv.click('trainingStart');
+assert.equal(mistakeEnv.session().status, 'reading');
+assert.equal(mistakeEnv.session().config.difficulty, 5.25);
+assert.equal(mistakeEnv.session().config.tolerance, .5);
+assert.equal(mistakeEnv.session().config.count, 10);
 assert.deepEqual(mistakeEnv.session().questions.map(q=>q.id).sort(), ['q2','q4']);
+mistakeEnv.click('trainingStartTimer');
 mistakeEnv.input('Спорная версия'); mistakeEnv.click('trainingSubmit'); mistakeEnv.click('trainingFinish');
 assert.doesNotMatch(mistakeEnv.mount.textContent, /ИТОГ ПОДХОДА/);
 mistakeEnv.click('trainingShowResults');
@@ -262,9 +276,28 @@ assert.match(mistakeEnv.mount.textContent, /РАБОТА НАД ОШИБКАМИ
 assert.match(mistakeEnv.mount.textContent, /Последний турнир/);
 assert.match(mistakeEnv.mount.textContent, /На проверке: 1/);
 assert.match(mistakeEnv.mount.textContent, /не измеряют изменение перфоманса/);
-mistakeEnv.click('trainingNew'); mistakeEnv.click('trainingClearFocus');
+mistakeEnv.click('trainingNew'); mistakeEnv.click('trainingResetMistakes');
 const clearedMistake = JSON.parse(mistakeEnv.storage.get('samurai-training-config-v1'));
 assert.equal(clearedMistake.remediation, undefined); assert.equal(clearedMistake.focusKind, undefined);
+assert.equal(clearedMistake.tolerance, 2); assert.equal(clearedMistake.count, 15);
+assert.equal(mistakeEnv.node('trainingDifficulty').value, '7');
+assert.ok(mistakeEnv.node('trainingRegistration'));
+assert.equal(JSON.parse(mistakeEnv.storage.get('samurai-training-mistakes-v1')), null);
+assert.equal(mistakeEnv.history().length, 1);
+
+assert.equal(mistakeEnv.runtime.SamuraiTrainingView.prepareFocus({ ...mistakePreset, questionIds: [] }).accepted, true);
+assert.equal(mistakeEnv.node('trainingStart').disabled, true);
+assert.match(mistakeEnv.node('trainingAvailability').textContent, /нет новых вопросов/);
+assert.equal(mistakeEnv.runtime.SamuraiTrainingView.prepareFocus({ ...mistakePreset, remediation: { ...mistakePreset.remediation, trueDL: null } }).accepted, true);
+assert.equal(mistakeEnv.node('trainingStart').disabled, true);
+assert.match(mistakeEnv.node('trainingAvailability').textContent, /нет trueDL/);
+
+const legacyMistakes = { ...mistakePreset, anyDifficulty: true, remediation: { ...mistakePreset.remediation, trueDL: undefined } };
+mistakeEnv = environment(new Map([['samurai-training-config-v1', JSON.stringify(legacyMistakes)]])); mistakeEnv.render();
+assert.match(mistakeEnv.mount.textContent, /Работа над ошибками.*Дуплеты/s);
+assert.equal(mistakeEnv.node('trainingStart').disabled, true, 'An old unrestricted preset needs to be edited before launch');
+mistakeEnv.click('trainingResetMistakes');
+assert.ok(mistakeEnv.node('trainingAuthor'));
 
 // Topic selection combines existing filters; answer-derived topics stay hidden until review.
 function addTopics(testEnv) {

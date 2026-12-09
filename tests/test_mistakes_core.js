@@ -5,6 +5,7 @@ const path = require('node:path');
 const Focus = require('../focus-core.js');
 const old = { id: 100, name: 'Последний опубликованный пакет', date: '2026-10-20T10:00:00Z', included: true,
   totalQuestions: 12, questionQty: [12], mask: '0010000?0011', canceledQuestions: [7], rating: { b: 0, inRating: false },
+  trueDL: 8, difficultyForecast: 9,
   fieldCounts: Array(12).fill(100), fieldSuccesses: [80, 90, 70, 20, 30, 10, 80, 70, 90, 60, 70, 50] };
 old.fieldCounts[8] = 29; old.fieldSuccesses[8] = 26;
 old.fieldRates = old.fieldSuccesses.map((n, i) => n / old.fieldCounts[i]);
@@ -31,12 +32,14 @@ const bank = { packages: [{ id: 70, type: 'kvrm', published: true, trueDl: 9 }, 
   candidate(12, { difficultyObservations: [{ teamsCount: 30, correctAnswers: 18, rate: 0 }] }),
   candidate(13, { difficultyObservations: [{ teamsCount: 100, correctAnswers: 101 }, { teamsCount: true, correctAnswers: 0 }] }),
   candidate(14, { canonicalQuestionId: undefined }), candidate(15, { flags: { takenDown: true } }) ] };
-const snapshot = JSON.stringify({ old, latest, played, bank });
-let all = Focus.build({ selected: [old, latest], playedData: played, trainingData: bank });
+const difficultyData = { tournaments: [{ id: old.id, trueDL: 9, difficultyForecast: 1 }, { id: latest.id, trueDL: 1 }] };
+const snapshot = JSON.stringify({ old, latest, played, bank, difficultyData });
+let all = Focus.build({ selected: [old, latest], playedData: played, trainingData: bank, difficultyData });
 let r = all.mistakes;
 assert.equal(r.available, true);
 assert.equal(r.tournament.id, 100);
 assert.equal(r.tournament.performance, 0, 'Official B=0 preserved even inRating=false');
+assert.equal(r.tournament.trueDL, 9, 'Uses the diagnosed game, not the newest game or its forecast');
 assert.equal(r.latestTournament.id, 200);
 assert.deepEqual(r.skippedNewer.map(t => t.id), [200]);
 assert.equal(r.dateBasis, 'official_start');
@@ -57,6 +60,7 @@ assert.ok(r.priorities.every(g => g.gap < 0 && g.misses > 0 && g.questions >= 3)
 assert.ok(Math.abs(group('difficulty:accessible').deficit - 1.7) < 1e-12);
 assert.equal(group('difficulty:accessible').preset.focusKind, 'mistakes');
 assert.equal(group('difficulty:accessible').preset.remediation.tournamentId, 100);
+assert.equal(group('difficulty:accessible').preset.remediation.trueDL, 9);
 assert.deepEqual(group('difficulty:accessible').preset.authors, []);
 assert.deepEqual(group('difficulty:accessible').trainingQuestionIds, ['1', '12'], 'Exact question take-rate bin, largest observed field, counts over serialized rate; packet DL never used');
 assert.deepEqual(group('difficulty:hard').trainingQuestionIds, ['2', '9', '10']);
@@ -71,7 +75,47 @@ for (const g of r.categories) {
 }
 assert.ok(!JSON.stringify(r).includes('СЕКРЕТНО'));
 assert.ok(!JSON.stringify(r).includes('НЕ ДОЛЖНО'));
-assert.equal(JSON.stringify({ old, latest, played, bank }), snapshot, 'No mutations');
+assert.equal(JSON.stringify({ old, latest, played, bank, difficultyData }), snapshot, 'No mutations');
+
+// Package trueDL and the exact category both constrain the advertised pool.
+// Existing category checks remain meaningful independently of this new band.
+const nearBank = { packages: [...bank.packages,
+  { id: 71, type: 'kvrm', trueDl: 8.5 }, { id: 72, type: 'kvrm', trueDl: 9.5 },
+  { id: 73, type: 'kvrm', trueDl: 9.500001 }, { id: 74, type: 'kvrm', trueDl: null, difficultyForecast: 9 },
+  { id: 75, type: 'kvrm', trueDl: '9' }, { id: 76, type: 'kvrm', trueDl: 8.499999 },
+  { id: 77, type: 'kvrm', trueDl: .5 }, { id: 78, type: 'kvrm', trueDl: 0 },
+  { id: 79, type: 'kvrm', trueDl: .500001 }, { id: 81, type: 'kvrm', trueDl: 9.50000000001 }],
+  questions: [candidate(21, { packageId: 71 }), candidate(22, { packageId: 72 }), candidate(23, { packageId: 73 }),
+    candidate(24, { packageId: 74 }), candidate(25, { packageId: 75 }), candidate(26, { packageId: 76 }),
+    candidate(27, { packageId: 77 }), candidate(28, { packageId: 78 }), candidate(29, { packageId: 79 }),
+    candidate(30, { packageId: 81 }), candidate(31, { packageId: 71, classification: { format: 'ordinary', handout: 'without', forms: ['anagram'] } })] };
+const nearReport = (difficulty = difficultyData) => Focus.build({ selected: [old], playedData: played, trainingData: nearBank, difficultyData: difficulty }).mistakes;
+const near = nearReport();
+for (const key of ['format:duplet', 'handout:with', 'forms:same_vowels', 'difficulty:accessible']) {
+  const c = near.categories.find(c => c.key === key);
+  const expected = key === 'difficulty:accessible' ? ['21', '22', '30', '31'] : ['21', '22', '30'];
+  assert.deepEqual(c.trainingQuestionIds, expected, 'Inclusive ±0.5, floating-point tolerance, exact category and unknown difficulty exclusion: ' + key);
+  assert.equal(c.trainingCount, expected.length, 'Card count already includes the package band');
+  assert.deepEqual(c.preset.questionIds, c.trainingQuestionIds);
+}
+assert.deepEqual(near.categories.find(c => c.key === 'forms:anagram').trainingQuestionIds, ['31'], 'Nearby difficulty never broadens the requested category');
+const zero = nearReport({ tournaments: [{ id: String(old.id), trueDL: 0, difficultyForecast: 9 }] });
+const zeroCategory = zero.categories.find(c => c.key === 'format:duplet');
+assert.equal(zero.tournament.trueDL, 0);
+assert.equal(zeroCategory.preset.remediation.trueDL, 0, 'Zero survives the transition payload');
+assert.deepEqual(zeroCategory.trainingQuestionIds, ['27', '28'], 'TrueDL=0 admits only known packages from 0 to 0.5');
+for (const value of [undefined, null, '9', true, false, NaN, Infinity, -1, 10.1]) {
+  const unavailable = nearReport({ tournaments: [{ id: old.id, trueDL: value, difficultyForecast: 9 }] });
+  assert.equal(unavailable.tournament.trueDL, null);
+  assert.ok(unavailable.categories.every(c => c.preset.remediation.trueDL === null && c.trainingCount === 0 && c.preset.questionIds.length === 0), 'Unknown/invalid trueDL fails closed; forecast is not substituted');
+  assert.ok(unavailable.categories.every(c => c.trainingExplanation.includes('Фактический trueDL сыгранного турнира отсутствует')));
+}
+const missingDifficulty = Focus.build({ selected: [old], playedData: played, trainingData: nearBank }).mistakes;
+assert.ok(missingDifficulty.categories.every(c => c.preset.remediation.trueDL === null && c.trainingCount === 0));
+for (const difficulty of [{ tournaments: [{ id: 200, trueDL: 9 }] },
+  { tournaments: [{ id: old.id, trueDL: 9 }, { id: String(old.id), trueDL: 8 }] }]) {
+  assert.ok(nearReport(difficulty).categories.every(c => c.preset.remediation.trueDL === null && c.trainingCount === 0), 'Unrelated or conflicting tournament metadata fails closed');
+}
 
 // Filters determine the eligible last game; do not reach outside the slice.
 assert.equal(Focus.build({ selected: [latest], playedData: played, trainingData: bank }).mistakes.available, false);
@@ -107,8 +151,9 @@ const choiceGames = Array.from({ length: 7 }, (_, i) => ({ ...old, id: i + 1, na
 const choicePlayed = { tournaments: choiceGames.map((t, i) => ({ tournamentId: t.id, status: 'matched', packageIds: [50 + t.id],
   publishedAt: `2026-11-0${7 - i}T09:00:00Z` })),
   questions: choiceGames.flatMap(t => Array.from({ length: 12 }, (_, i) => source(i + 1, { tournamentId: t.id, packageId: 50 + t.id }))) };
-const choiceSnapshot = JSON.stringify({ choiceGames, choicePlayed });
-const choices = (selected = choiceGames, playedData = choicePlayed) => Focus.build({ selected, playedData, trainingData: bank }).mistakes;
+const choiceDifficulties = { tournaments: choiceGames.map(t => ({ id: t.id, trueDL: t.id === 1 ? 0 : 8 + t.id / 10, difficultyForecast: 2 })) };
+const choiceSnapshot = JSON.stringify({ choiceGames, choicePlayed, choiceDifficulties });
+const choices = (selected = choiceGames, playedData = choicePlayed) => Focus.build({ selected, playedData, trainingData: bank, difficultyData: choiceDifficulties }).mistakes;
 r = choices();
 assert.deepEqual(r.tournaments.map(t => t.id), [7, 6, 5, 1, 2, 3], 'Six choices when the two top threes are disjoint');
 assert.equal(Object.keys(r.reports).length, 6);
@@ -122,12 +167,13 @@ for (const t of r.tournaments) {
   assert.equal(report.tournament.id, t.id);
   assert.equal(report.tournament.publishedAt, t.publishedAt);
   assert.ok(report.categories.every(c => c.preset.remediation.tournamentId === t.id));
+  assert.ok(report.categories.every(c => c.preset.remediation.trueDL === (t.id === 1 ? 0 : 8 + t.id / 10)), 'Each choice keeps its own played trueDL');
   assert.ok(report.categories.flatMap(c => c.missed).every(q => q.tournamentId === t.id));
   assert.equal(report.skippedNewer.length, 0, 'Other mapped choices are never called unavailable');
   assert.ok(!('reports' in report) && !('tournaments' in report), 'Reports have no recursive parent references');
 }
 assert.ok(!JSON.stringify(r).includes('СЕКРЕТНО'));
-assert.equal(JSON.stringify({ choiceGames, choicePlayed }), choiceSnapshot, 'Building choices does not mutate sources');
+assert.equal(JSON.stringify({ choiceGames, choicePlayed, choiceDifficulties }), choiceSnapshot, 'Building choices does not mutate sources');
 assert.equal(r.reports['1'].trainingCoverage, r.reports['7'].trainingCoverage, 'Training pool computed once and reused');
 const sameOrder = { ...choicePlayed, tournaments: choicePlayed.tournaments.map((t, i) => ({ ...t, publishedAt: `2026-11-0${i + 1}T09:00:00Z` })) };
 r = choices(choiceGames, sameOrder);
@@ -164,9 +210,21 @@ assert.ok(r.tournaments.some(t => t.id === 1 && t.recentPublished && !t.recentPl
 
 const project = path.join(__dirname, '..');
 const data = name => JSON.parse(fs.readFileSync(path.join(project, 'data', name + '.json')));
-const actual = Focus.build({ selected: data('dashboard').tournaments, playedData: data('played-questions'), trainingData: data('training') }).mistakes;
+const actual = Focus.build({ selected: data('dashboard').tournaments, playedData: data('played-questions'), trainingData: data('training'), difficultyData: data('team-difficulty') }).mistakes;
 assert.ok(actual.available);
 assert.ok(actual.trainingCoverage.classifiedNewQuestions > 1000);
 assert.ok(actual.trainingCoverage.questionsWithPublishedRate > 100);
-for (const category of actual.categories) assert.equal(category.trainingCount, new Set(category.trainingQuestionIds).size);
+const Training = require('../training-core.js');
+const actualPool = new Map(Training.questions(data('training')).map(q => [q.id, q]));
+assert.ok(actual.categories.some(c => c.trainingCount > 0), 'Real metadata yields an available nearby category pool');
+for (const report of Object.values(actual.reports)) for (const category of report.categories) {
+  assert.equal(category.trainingCount, new Set(category.trainingQuestionIds).size);
+  assert.equal(category.preset.remediation.trueDL, report.tournament.trueDL);
+  for (const id of category.trainingQuestionIds) {
+    const q = actualPool.get(id);
+    assert.ok(q && typeof q.package.trueDl === 'number' && Math.abs(q.package.trueDl - report.tournament.trueDL) <= .5 + 1e-10, 'Advertised IDs retain the band after C.questions normalization');
+    if (category.dimension === 'forms') assert.ok(q.classification.forms.includes(category.id));
+    if (['format', 'handout'].includes(category.dimension)) assert.equal(q.classification[category.dimension], category.id);
+  }
+}
 console.log('Tournament-choice remediation tests passed');

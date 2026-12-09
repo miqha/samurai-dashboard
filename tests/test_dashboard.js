@@ -68,6 +68,8 @@ class Element {
   click() { for (const listener of documentEvents.get('click') || []) listener({ target: this }); }
   showModal() { this.open = true; }
   close() { this.open = false; }
+  scrollIntoView(options) { this.scrollOptions = options; }
+  focus(options) { this.focusOptions = options; }
   getBoundingClientRect() { return { left: 0, right: 800, top: 0, bottom: 600 }; }
 }
 
@@ -117,6 +119,7 @@ const segmented = {
 };
 documentStub = {
   createElement(tag) { const element = new Element(tag); anchorsCreated.push(element); return element; },
+  getElementById(id) { return elements.get(id) || null; },
   querySelector(selector) {
     if (selector === '.filters') return filters;
     assert.ok(selector.startsWith('#') && elements.has(selector.slice(1)), `Unknown DOM selector ${selector}`);
@@ -603,6 +606,31 @@ change('rareMinTeams','10'); change('missMinTeams','30');
 assert.equal(app.state.rareMinTeams,10,'Rare threshold is independent');
 assert.equal(app.state.missMinTeams,30,'Miss threshold is independent');
 change('rareMinTeams','0');change('missMinTeams','0');
+
+// Editing a prepared drill routes back to the existing picker with both IDs.
+let focusContext, trainingContext, preparedPreset;
+context.SAMURAI_DIFFICULTY = { tournaments: [{ id: 20, trueDL: 6.4 }] };
+context.SamuraiFocusView = { render(options) {
+  focusContext = options;
+  elements.get('focusRoot').innerHTML = '<div id="focusMistakesRoot"><select id="mistakesTournamentPicker"><option value="20">Игра</option></select></div>';
+} };
+context.SamuraiTrainingView = {
+  setActive() {},
+  prepareFocus(preset) { preparedPreset = preset; return { accepted: true }; },
+  render(options) { trainingContext = options; }
+};
+app.go('focus');
+assert.equal(focusContext.difficultyData, context.SAMURAI_DIFFICULTY);
+const remediation = { tournamentId: '20', categoryKey: 'format:duplet' };
+const preset = { focusKind: 'mistakes', questionIds: [], remediation };
+assert.equal(focusContext.onTrain(preset), true);
+assert.equal(preparedPreset, preset);
+assert.equal(app.state.view, 'training');
+trainingContext.onEditMistakes(remediation);
+assert.equal(app.state.view, 'focus');
+assert.equal(focusContext.editSelection, remediation);
+assert.equal(elements.get('focusMistakesRoot').scrollOptions.block, 'start');
+assert.equal(elements.get('mistakesTournamentPicker').focusOptions.preventScroll, true);
 
 assert.equal(JSON.stringify(savedSnapshot), snapshotBefore, 'Integration fixtures leave the saved snapshot untouched');
 assert.ok(chartOptions > 400);

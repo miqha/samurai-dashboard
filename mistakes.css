@@ -5,3 +5,5 @@
 .mistakes-positive-note{padding:12px 15px;background:#edf2e2;border-left:2px solid #8da971;border-radius:4px;color:#78925e;font-size:11px;line-height:1.8}
 
 .mistakes-picker{padding:16px 19px;margin:16px 0 0;background:#f3f5eb;border:1px solid #e0e6d4;border-radius:6px}.mistakes-picker label{display:block;color:#71875f;font-size:10px;font-weight:550}.mistakes-picker select{display:block;width:100%;max-width:100%;margin-top:8px;padding:10px 32px 10px 12px;background:#fffef7;border:1px solid #d6dfc9;border-radius:5px;color:#506b40;font:12px var(--font);text-overflow:ellipsis}.mistakes-picker p,.mistakes-picker small{display:block;font-size:9px;line-height:1.7;color:#99a789;margin:9px 0 0}.mistakes-picker small{color:#ae8e6a}@media(max-width:700px){.mistakes-picker{padding:13px}.mistakes-picker select{font-size:11px}}
+#focusMistakesRoot { scroll-margin-block-start: 1rem; }
+#focusMistakesRoot:focus-visible { outline: 2px solid #6b8655; outline-offset: 4px; border-radius: 8px; }
