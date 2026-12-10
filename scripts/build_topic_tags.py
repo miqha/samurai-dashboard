@@ -3,16 +3,17 @@
 
 import argparse
 from collections import Counter
+from fractions import Fraction
 import hashlib
 import json
 import math
 from pathlib import Path
 
-from topic_tags import VERSION, classify, definitions, topic_candidates, topic_result
+from topic_tags import VERSION, classify, definitions, filter_topics, topic_candidates, topic_result
 
 ROOT = Path(__file__).resolve().parents[1]
 INPUT_FILES = ("data/training.json", "data/played-questions.json", "data/dashboard.json")
-SHARE = 0.02
+SHARE = 0.01
 
 
 def _read(path):
@@ -59,7 +60,12 @@ def _pack_cache(root, identifier, expected_sha):
     return {}
 
 
-def build(root=ROOT):
+def topic_threshold(denominator, share=SHARE):
+    return {"share": share, "minCount": math.ceil(denominator * Fraction(str(share))),
+            "denominator": denominator, "basis": "all_unique_local_training_question_ids"}
+
+
+def build(root=ROOT, *, share=SHARE):
     root = Path(root).resolve()
     bank, played, history = [_read(root / name) for name in INPUT_FILES]
     questions = bank.get("questions", [])
@@ -68,32 +74,27 @@ def build(root=ROOT):
     identifiers = [q.get("id") for q in questions]
     if any(not isinstance(identifier, str) or not identifier for identifier in identifiers) or len(set(identifiers)) != len(identifiers):
         raise ValueError("В тренировочной базе некорректные или повторяющиеся ID вопросов.")
-    # Read each question once. Possible support counts each candidate tag once
-    # per local ID, including parents that may become the best available tag.
-    raw_training = {q["id"]: topic_candidates(q) for q in questions}
-    support = Counter(tag for rows in raw_training.values() for tag in {row["tagId"] for row in rows})
+    # Assign topics once. The threshold projects those exact assignments to
+    # the catalogue, never giving an unselected candidate a second chance.
+    assigned = {}
+    support = Counter()
+    for question in questions:
+        rows = topic_candidates(question)
+        support.update({row["tagId"] for row in rows})
+        assigned[question["id"]] = topic_result(rows)
+    count = Counter(tag for row in assigned.values() for tag in row["tags"])
     denominator = len(questions)
-    minimum = math.ceil(denominator * SHARE)
+    threshold = topic_threshold(denominator, share)
     vocabulary = definitions()
-    retained = {row["id"] for row in vocabulary if denominator and support[row["id"]] >= minimum}
-    rounds = 0
-    while True:
-        # Rank only the cached candidates. Drop one under-supported tag at a
-        # time so another tag can take its slot before support is tested again.
-        training = {identifier: topic_result(rows, allowed=retained) for identifier, rows in raw_training.items()}
-        count = Counter(tag for row in training.values() for tag in row["tags"])
-        rounds += 1
-        below_threshold = [tag for tag in retained if count[tag] < minimum]
-        if not below_threshold:
-            break
-        retained.remove(min(below_threshold, key=lambda tag: (count[tag], support[tag], tag)))
+    retained = {row["id"] for row in vocabulary if count[row["id"]] and count[row["id"]] >= threshold["minCount"]}
     candidates = [{**definition, "candidateCount": support[definition["id"]],
-                   "trainingCount": count[definition["id"]] if definition["id"] in retained else 0,
-                   "trainingShare": count[definition["id"]] / denominator if denominator and definition["id"] in retained else 0,
+                   "trainingCount": count[definition["id"]],
+                   "trainingShare": count[definition["id"]] / denominator if denominator else 0,
                    "retained": definition["id"] in retained} for definition in vocabulary]
     taxonomy = [{key: value for key, value in candidate.items() if key != "retained"}
                 for candidate in candidates if candidate["retained"]]
-    del raw_training
+    training = {identifier: filter_topics(row, retained) for identifier, row in assigned.items()}
+    del assigned
     canonical = {}
     for question in questions:
         if type(question.get("canonicalQuestionId")) is int:
@@ -158,8 +159,7 @@ def build(root=ROOT):
     return {"schemaVersion": 1,
             "classifierVersion": VERSION,
             "source": {"inputSha256": input_hashes(root), "classifierSha256": classifier_fingerprint()},
-            "threshold": {"share": SHARE, "minCount": minimum, "denominator": denominator,
-                          "basis": "all_unique_local_training_question_ids"},
+            "threshold": threshold,
             "taxonomy": taxonomy, "candidates": candidates,
             "training": training, "played": annotations, "coverage": coverage,
             "methodology": {
@@ -168,9 +168,8 @@ def build(root=ROOT):
                 "fields": ["text", "answer", "comment"], "includesTextHandouts": True,
                 "candidateCount": len(candidates), "retainedCount": len(taxonomy), "passes": 2,
                 "thresholdScope": "Только тренировочная база этого сайта; не весь GotQuestions и не история команды.",
-                "selectionRounds": rounds,
-                "secondPass": "Ранжирование готовых кандидатов с исключением пар предок/потомок: обычно 1–2 темы, третья только при сильном признаке. Темы с итоговой частотой ниже 2% удаляются по одной с пересчётом выбора до стабилизации; повторной классификации текста нет.",
-                "candidateSupport": "candidateCount — число локальных вопросов с кандидатом; trainingCount — число финальных назначений, для удалённых тем равно нулю.",
+                "secondPass": "Порог применяется к уже назначенным темам. Скрытые теги не заменяются другими.",
+                "candidateSupport": "candidateCount — число локальных вопросов с кандидатом; trainingCount — число назначенных тегов до фильтрации.",
                 "questionWeight": "Каждый ID вопроса учитывается один раз в доле каждого тега; один вопрос может иметь несколько тегов.",
                 "playedPositions": "Все позиции включённых игр, включая отменённые. В статистике взятий отменённые позиции должны исключаться.",
                 "unavailable": "Нет точного сопоставления опубликованного текста: тема неизвестна, а не отсутствует.",

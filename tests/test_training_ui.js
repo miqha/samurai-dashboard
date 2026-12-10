@@ -325,10 +325,12 @@ assert.ok(mistakeEnv.node('trainingAuthor'));
 function addTopics(testEnv) {
   testEnv.runtime.SAMURAI_TOPICS = {
     taxonomy: [{ id: 'literature', label: 'Литература ТЕСТТЕМА', trainingCount: 2 }, { id: 'cinema', label: 'Кино ТЕСТТЕМА', trainingCount: 3 }],
-    threshold: { share: .02, minCount: 1, denominator: 5 },
+    threshold: { share: .01, minCount: 1, denominator: 5 },
     training: { q1: { tags: ['literature'], status: 'tagged' }, q2: { tags: ['literature', 'cinema'], status: 'tagged' }, q3: { tags: ['cinema'], status: 'tagged' }, q4: { tags: ['cinema'], status: 'tagged' }, q5: { tags: [], status: 'unclassified' } }
   };
-  vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'topic-stats.js'), 'utf8'), testEnv.runtime, { filename: 'topic-stats.js' });
+  for (const file of ['topic-stats.js', 'topic-ui.js']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), testEnv.runtime, { filename: file });
+  }
 }
 const topicBeforeBank = environment();
 addTopics(topicBeforeBank);
@@ -340,6 +342,7 @@ assert.match(topicBeforeBank.node('trainingAvailability').textContent, /Дост
 env = environment(); addTopics(env); env.render();
 assert.ok(env.node('trainingTopic'));
 assert.match(env.mount.textContent, /Что тренировать дальше/);
+assert.match(env.mount.textContent, /1% · от 1 из 5 вопросов/);
 assert.ok(env.charts.some(c => c.id === 'trainingTopicBankChart'));
 env.change('trainingTopic', 'literature');
 assert.match(env.node('trainingAvailability').textContent, /Доступно: 2/);

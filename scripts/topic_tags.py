@@ -8,7 +8,7 @@ from html import unescape
 import re
 import unicodedata
 
-VERSION = "topics-2026-12-09-v4"
+VERSION = "topics-2026-12-10-v6"
 
 
 def topic(identifier, label, patterns, parent=None, group=None):
@@ -16,7 +16,7 @@ def topic(identifier, label, patterns, parent=None, group=None):
             "parent": parent, "group": group or parent or identifier}
 
 
-# 100 candidate subjects. Patterns intentionally avoid question instructions
+# Candidate subjects. Patterns intentionally avoid question instructions
 # such as "two words", personal names like Roman, and generic source domains.
 TAXONOMY = [
     topic("literature", "Литература", r"литератур\w*|писател\w*|писательниц\w*|прозаик\w*|роман(?:а|е|ом|у|ы|ов|ах|ами)?\b|повест\w*|рассказ(?:а|е|ом|у|ы|ов|ах|ами)?\b|книжн\w*|книг(?:а|и|у|е|ой|ами|ах)?\b|издател\w*|бестселлер\w*|рукопис\w*|новелл\w*|драматург\w*|литератор\w*|читател\w*"),
@@ -90,7 +90,6 @@ TAXONOMY = [
     topic("naval", "Мореплавание и флот", r"мореплав\w*|моряк\w*|флот\w*|корабл\w*|судоход\w*|судостро\w*|парус\w*|фрегат\w*|линкор\w*|подводн\w* лод\w*|субмарин\w*|авианос\w*|якор\w*|боцман\w*|штурман\w*|адмирал\w*|титаник\w*", "transport"),
     topic("computers", "Компьютеры и программирование", r"компьютер\w*|программир\w*|программист\w*|операционн\w* систем\w*|алгоритм\w*|программ\w* обеспечен\w*|робототехник\w*|искусственн\w* интеллект\w*|нейросет\w*|баз\w* данн\w*|пиксел\w*|байт\w*|битов\w*|процессор\w*|клавиатур\w*|микросхем\w*|микропроцессор\w*|linux\b|windows\b|microsoft\b|майкрософт\w*|apple\b|эппл\w*|python\b|javascript\b|chatgpt\b|чат[ -]?джи[ -]?пи[ -]?ти\b|т[ь]юринг\w*", "technology"),
     topic("internet", "Интернет", r"интернет\w*|онлайн\w*|браузер\w*|веб[ -]?сайт\w*|веб[ -]?страниц\w*|соцсет\w*|социальн\w* сет\w*|блог\w*|блогер\w*|ютуб\w*|youtube\b|википеди\w*|wikipedia\b|гугл\w*|google\b|твиттер\w*|twitter\b|тикток\w*|tik[ -]?tok\b|телеграм\w*|telegram\b|фейсбук\w*|facebook\b|инстаграм\w*|instagram\b|reddit\b|реддит\w*|подкаст\w*|хештег\w*|хэштег\w*", "computers"),
-    topic("internet_memes", "Интернет-мемы", r"мем(?:а|ы|у|ом|е|ов|ами|ах)?\b|мемн\w*|интернет[ -]шутк\w*|вирусн\w* ролик\w*|рикролл\w*|rickroll\w*|лолкот\w*|троллфейс\w*|пепе\b|человек[ -]паук\w* указыва\w*|дог[еэ]\b|doge\b|gigachad\b|гигачад\w*|this is fine|сигма[ -]бой\w*|скибиди\w*", "internet"),
     topic("videogames", "Компьютерные игры", r"компьютерн\w* игр\w*|видеоигр\w*|видео[ -]игр\w*|геймер\w*|игров\w* консол\w*|игров\w* пристав\w*|playstation\b|плейстейш\w*|xbox\b|nintendo\b|нинтендо\b|minecraft\b|майнкрафт\w*|tetris\b|тетрис\w*|dota\b|дот[аыуе]\b|warcraft\b|варкрафт\w*|ведьмак\w*|видеоигр\w*|counter[ -]strike|контр[ -]страйк|super mario|супер[ -]марио|марио\b|pac[ -]?man|пакман\w*|portal\b|портал[»\"]|half[ -]life|скайрим\w*|skyrim\b|fallout\b|фоллаут\w*|gta\b|гта\b|cyberpunk\b|steam\b|стим\b|disco elysium|элден[ -]ринг\w*|elden ring|dark souls|дарк[ -]соулс\w*", "computers"),
     topic("boardgames", "Настольные игры", r"настольн\w* игр\w*|монополия[»\"]|игральн\w* карт\w*|игральн\w* кост\w*|нард\w*|маджонг\w*|домино\b|покер\w*|преферанс\w*|бридж\w*|карточн\w* игр\w*|dungeons.{0,5}dragons|подземелья и драконы|данжен\w*|настольно[ -]ролев\w*|монополи[яиюе]\w*|судоку\b|кенкен\b|пасьянс\w*|каркассон\w*|катан\b"),
     topic("sport", "Спорт", r"спорт\w*|спортсмен\w*|соревнован\w*|чемпион\w*|чемпионат\w*|тренер\w*|стадион\w*|олимпий\w*|футбол\w*|хокке\w*|баскетбол\w*|волейбол\w*|теннис\w*|бейсбол\w*|регби\b|гандбол\w*|крикет\w*|гольф\w*|лыж\w*|биатлон\w*|сноуборд\w*|серфинг\w*|плаван\w*|велогон\w*|фехтован\w*|тяжел\w* атлетик\w*|тур де франс|формул\w*[- ]1|бодибилд\w*|formula one"),
@@ -104,7 +103,12 @@ TAXONOMY = [
     topic("mythology", "Мифология", r"мифолог\w*|мифическ\w*|олимпийск\w* бог\w*|зевс\w*|геркулес\w*|геракл\w*|ахилл\w*|одисс[е]й\w*|одиссе\w*|промете\w*|афродит\w*|артемид\w*|аполлон\w*|дионис\w*|посейдон\w*|аид\w*|гарпи\w*|минотавр\w*|кентавр\w*|медуз\w* горгон\w*|скандинавск\w* бог\w*|один\w* и тор\w*|тор\w* и локи\w*|вальхалл\w*|рагнарек\w*|аргус\w*|аргос\w*|эрос\w*|фенрир\w*|геймдалл\w*|перун\w*|велес\w*|осирис\w*|анубис\w*|шив\w*|вишну\w*|брахм\w*"),
     topic("folklore", "Фольклор и сказки", r"фольклор\w*|сказк\w*|сказочн\w*|былин\w*|народн\w* предани\w*|народн\w* легенд\w*|баб\w* яг\w*|кощей\w*|кощея\b|кащей\w*|кащея\b|иван[ -]царевич\w*|колобок\w*|золушк\w*|красн\w* шапочк\w*|белоснежк\w*|спящ\w* красавиц\w*|богатыр\w*|домово\w*|русалк\w*|леши[йя]\w*|эльф\w*|гном\w*|дракон\w*"),
     topic("superstitions", "Суеверия и городские легенды", r"суевери\w*|суеверн\w*|городск\w* легенд\w*|повер[ьь]\w*|народн\w* примет\w*|гороскоп\w*|астролог\w*|гадан\w*|нумеролог\w*|тринадцат\w*|пятниц\w*.{0,15}13\b|черн\w* кошк\w*", "folklore"),
-    topic("jokes", "Анекдоты и юмор", r"анекдот\w*|юмор\w*|юморист\w*|шутк\w*|шутил\w*|шутлив\w*|шутят\w*|шутит\w*|комик\w*|стендап\w*|сатир\w*|пароди\w*|карикатур\w*|остроум\w*|каламбур\w*"),
+    topic("jokes", "Юмор, анекдоты и мемы",
+          r"анекдот\w*|юмор\w*|шутк\w*|шутил\w*|шутлив\w*|шутят\w*|шутит\w*"
+          r"|комик(?:а|у|ом|е|и|ов|ам|ами|ах)?\b|стендап\w*|сатир\w*|пароди\w*|карикатур\w*|остроум\w*"
+          r"|мем(?:а|ы|у|ом|е|ов|ами|ах)?\b|мемн\w*|интернет[ -]шутк\w*|вирусн\w* ролик\w*"
+          r"|рикролл\w*|rickroll\w*|лолкот\w*|троллфейс\w*|пепе\b|человек[ -]паук\w* указыва\w*"
+          r"|дог[еэ]\b|doge\b|gigachad\b|гигачад\w*|this is fine|сигма[ -]бой\w*|скибиди\w*"),
     topic("language", "Языки и лингвистика", r"лингвист\w*|языкозн\w*|граммат\w*|фонетик\w*|морфолог\w*|семантик\w*|лексик\w*|синоним\w*|словар\w*|диалект\w*|иероглиф\w*|алфавит\w*|кириллиц\w*|латиниц\w*|перевод\w*|перевед\w*|английск\w* язык\w*|по[ -]английски|французск\w* язык\w*|немецк\w* язык\w*|итальянск\w* язык\w*|японск\w* язык\w*|китайск\w* язык\w*|латын\w*|санскрит\w*"),
     topic("etymology", "Этимология", r"этимолог\w*|происхождени\w* слов\w*|слов\w* происходит|слов\w* произошл\w*|названи\w* происходит|названи\w* произошл\w*|заимствован\w*|произошл\w* от слов\w*|образован\w* от слов\w*", "language"),
     topic("wordplay", "Игра слов", r"игр\w* слов\w*|каламбур\w*|анаграмм\w*|палиндром\w*|омоним\w*|созвуч\w*|омофон\w*|рифм\w*|ребус\w*|акростих\w*|слов\w*[ -]кенгуру|аллитерац\w*|двойственн\w* значени\w*|двусмыслен\w*", "language"),
@@ -121,8 +125,7 @@ TAXONOMY = [
     topic("relationships", "Семья и отношения", r"семейн\w*|семья\b|семьи\b|материнств\w*|отцовств\w*|родительств\w*|воспитани\w*|супруж\w*|свадьб\w*|бракосочетани\w*|развод\w*|женитьб\w*|замуж\w*|романтическ\w*|любовн\w*|влюблен\w*|родственн\w*|родословн\w*|генеалоги\w*|усынов\w*"),
 ]
 
-assert len(TAXONOMY) == 100
-assert len({row["id"] for row in TAXONOMY}) == 100
+assert len({row["id"] for row in TAXONOMY}) == len(TAXONOMY)
 
 
 # A small lexicon of distinctive concepts and relations that can carry a clue.
@@ -340,7 +343,7 @@ _WEAK = {identifier: re.compile(pattern) for identifier, pattern in {
     "internet": r"онлайн\w*|блог\w*|википеди\w*|wikipedia|сайт\w*",
     "sport": r"соревнован\w*|чемпион\w*|тренер\w*|спортсмен\w*",
     "religion": r"свят\w*|священн\w*",
-    "jokes": r"шутк\w*|шутил\w*|шутлив\w*|шутят\w*|шутит\w*|остроум\w*|юмористическ\w*|пароди\w*|каламбур\w*|комикс\w*",
+    "jokes": r"шутк\w*|шутил\w*|шутлив\w*|шутят\w*|шутит\w*|остроум\w*|юмористическ\w*|пароди\w*",
     "language": r"перев[ое][дл]\w*|по[ -]английски|\w+ язык\w*",
     "economics": r"ден\w*|рын\w*|акци\w*",
     "business": r"компани\w*|фирм\w*|предприяти\w*|прода\w*|магазин\w*|покупател\w*",
@@ -611,15 +614,13 @@ def topic_candidates(question):
     return tuple(sorted(hits.values(), key=lambda hit: (-hit["score"], -len(_PATHS[hit["tagId"]]), hit["tagId"])))
 
 
-def select_topic_evidence(candidates, allowed=None):
+def select_topic_evidence(candidates):
     """Free slots for different subjects and admit a third only on strong evidence."""
     picked = []
     for hit in candidates:
         tag, score = hit["tagId"], hit["score"]
         if score < (_MIN_PRIMARY, _MIN_SECONDARY, _MIN_THIRD)[len(picked)]:
             break
-        if allowed is not None and tag not in allowed:
-            continue
         if any(other["tagId"] in _PATHS[tag] or tag in _PATHS[other["tagId"]] for other in picked):
             continue
         if picked and score < 8 and any(_FAMILIES[tag] == _FAMILIES[other["tagId"]] for other in picked):
@@ -630,13 +631,28 @@ def select_topic_evidence(candidates, allowed=None):
     return tuple(picked)
 
 
+def filter_topics(result, allowed=None):
+    """Hide assigned topics outside the catalogue without choosing replacements."""
+    tags = result["tags"]
+    if allowed is None or all(tag in allowed for tag in tags):
+        return result
+    kept = [tag for tag in tags if tag in allowed]
+    filtered = {**result, "tags": kept, "status": "tagged" if kept else "unclassified",
+                "evidence": [item for item in result["evidence"] if item["tagId"] in allowed]}
+    if not kept:
+        filtered["reason"] = "below_catalog_threshold"
+    return filtered
+
+
 def topic_result(candidates, allowed=None):
-    evidence = select_topic_evidence(candidates, allowed)
+    evidence = select_topic_evidence(candidates)
     if not evidence:
         return {"tags": [], "status": "unclassified", "evidence": [],
-                "reason": "below_catalog_threshold" if candidates else "insufficient_evidence"}
-    return {"tags": [item["tagId"] for item in evidence], "status": "tagged",
-            "evidence": [{key: value for key, value in item.items() if key != "score"} for item in evidence]}
+                "reason": "insufficient_evidence"}
+    return filter_topics({
+        "tags": [item["tagId"] for item in evidence], "status": "tagged",
+        "evidence": [{key: value for key, value in item.items() if key != "score"} for item in evidence]
+    }, allowed)
 
 
 def classify(question, allowed=None):

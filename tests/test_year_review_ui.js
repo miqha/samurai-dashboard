@@ -24,7 +24,7 @@ const window = {SamuraiYearReview: review, SAMURAI_DATA: history, SAMURAI_TOPICS
   }
 }};
 const context = vm.createContext({window, document: {getElementById: element}});
-for (const name of ['year-review-role-art.js', 'year-review-graphics.js', 'year-review-ui.js']) vm.runInContext(fs.readFileSync(path.join(repo, name), 'utf8'), context, {filename: name});
+for (const name of ['topic-ui.js', 'year-review-role-art.js', 'year-review-graphics.js', 'year-review-ui.js']) vm.runInContext(fs.readFileSync(path.join(repo, name), 'utf8'), context, {filename: name});
 window.SamuraiYearReviewView.render();
 
 const data = review.build(history.tournaments, topics);
@@ -90,6 +90,7 @@ const fixtureGames = Array.from({ length: 13 }, (_, index) => {
 const taggedWith = fixtureGames.slice(0, 3), taggedWithout = fixtureGames.slice(10);
 const fixtureTopics = {
   taxonomy: [{ id: 'history', label: 'История' }],
+  threshold: { share: .01, minCount: 8, denominator: 800 },
   played: Object.fromEntries([...taggedWith, ...taggedWithout].flatMap(game => Array.from({ length: game.totalQuestions }, (_, index) => {
     const number = index + 1;
     return [`${game.id}:${number}`, { status: 'tagged', tags: ['history'], tournamentId: game.id, number }];
@@ -99,6 +100,7 @@ window.SAMURAI_DATA = { tournaments: fixtureGames };
 window.SAMURAI_TOPICS = fixtureTopics;
 window.SamuraiYearReviewView.render();
 choose(fixturePlayer.id);
+assert.match(element('yearReviewContent').innerHTML, /1% · от 8 из 800 вопросов/);
 const topicsChart = charts.get('yearTopicsChart');
 assert.ok(topicsChart, 'Three tournaments and twelve questions per side support a comparison');
 assert.deepEqual(Array.from(topicsChart.option.yAxis.data), ['История']);

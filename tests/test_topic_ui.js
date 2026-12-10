@@ -5,7 +5,7 @@ const path = require('node:path');
 const vm = require('node:vm');
 const Stats = require('../topic-stats.js');
 const UI = require('../topic-ui.js');
-const data = { threshold: { denominator: 1000, minCount: 20, share: .02 }, candidates: Array(100).fill({}), taxonomy: [
+const data = { threshold: { denominator: 1000, minCount: 10, share: .01 }, candidates: Array(100).fill({}), taxonomy: [
   { id: 'cinema', label: 'Кино <script>', trainingCount: 200, trainingShare: .2 },
   { id: 'math', label: 'Математика', trainingCount: 40, trainingShare: .04 }
 ], played: { '1:1': { tags: ['cinema'], status: 'tagged', sourceUrl: 'javascript:alert(1)', evidence: [
@@ -24,14 +24,17 @@ const view = { minQuestions: 0, sort: 'count', search: '', detailId: 'cinema', s
 const markup = UI.markup(stats, data, view);
 assert.doesNotMatch(markup, /NaN|Infinity|undefined|<script>|<iframe>|<img|javascript:/);
 assert.match(markup, /&lt;script&gt;/); assert.match(markup, /&lt;iframe&gt;/); assert.match(markup, /&lt;img/);
-assert.match(markup, /от 20 из 1.?000 вопросов/);
+assert.match(markup, /1% · от 10 из 1.?000 вопросов/);
+assert.match(markup, /Сначала правила назначают теги\. Затем считаем частоты по этим тегам/);
 assert.match(markup, /Сопоставленный текст есть, тега нет — 2/);
 assert.match(markup, /Вводные, источники и случайные упоминания сами по себе тегов не дают/);
 assert.match(markup, /Ответ · предмет ответа/);
 assert.match(markup, /Вопрос · ключевая подсказка/);
 assert.match(markup, /Комментарий · объяснение ответа/);
 assert.match(UI.playedTopicDescription(data.played['1:3']), /уверенно определить/);
-assert.match(UI.playedTopicDescription(data.played['1:4']), /порог 2%/);
+assert.match(UI.playedTopicDescription(data.played['1:4'], undefined, data.threshold), /порог тренировочной базы \(1% · от 10/);
+assert.match(UI.playedTopicDescription(data.played['1:4']), /порог тренировочной базы$/);
+assert.match(UI.markup(stats, { ...data, threshold: { denominator: 1000, minCount: 20, share: .02 } }, view), /2% · от 20 из 1.?000 вопросов/);
 assert.match(UI.playedTopicDescription(data.played['1:5']), /точное совпадение/);
 assert.match(UI.playedTopicDescription(data.played['1:6']), /сопоставленного вопроса недоступен/);
 assert.equal(UI.playedTopicDescription(data.played['1:1'], new Map([['cinema', 'Кино']])), 'Кино');

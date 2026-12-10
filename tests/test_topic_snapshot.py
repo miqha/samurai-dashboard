@@ -55,11 +55,21 @@ class TopicSnapshotTests(unittest.TestCase):
         bundle = json.loads(path.read_text())
         bundle["threshold"]["denominator"] = 1000000
         path.write_text(json.dumps(bundle))
-        with self.assertRaisesRegex(ValueError, "2%"):
+        with self.assertRaisesRegex(ValueError, "1%"):
             validate_topics(self.root)
+        self.assertTrue(ensure_topics(self.root))
+        bundle = json.loads(path.read_text())
+        bundle["threshold"]["share"] = .02
+        path.write_text(json.dumps(bundle))
+        with self.assertRaisesRegex(ValueError, "1%"):
+            validate_topics(self.root)
+        before = {name: (self.root / name).read_bytes() for name in builder.INPUT_FILES}
+        self.assertTrue(ensure_topics(self.root), "Previous 2% metadata must be rebuilt under the current 1% contract")
+        self.assertEqual(validate_topics(self.root)["threshold"]["share"], .01)
+        self.assertEqual({name: (self.root / name).read_bytes() for name in builder.INPUT_FILES}, before)
 
     def test_training_is_classified_once_and_threshold_uses_the_entire_bank(self):
-        questions = [{"id": f"q{number}", "text": str(number)} for number in range(51)]
+        questions = [{"id": f"q{number}", "text": str(number)} for number in range(101)]
         (self.root / "data/training.json").write_text(json.dumps({"questions": questions}))
 
         def candidates_once(question):
@@ -70,8 +80,8 @@ class TopicSnapshotTests(unittest.TestCase):
                 builder, "definitions", return_value=[{"id": "literature", "label": "Литература"},
                                                       {"id": "anime", "label": "Аниме"}]):
             result = builder.build(self.root)
-        self.assertEqual(classify.call_count, 51)
-        self.assertEqual(result["threshold"], {"share": .02, "minCount": 2, "denominator": 51,
+        self.assertEqual(classify.call_count, 101)
+        self.assertEqual(result["threshold"], {"share": .01, "minCount": 2, "denominator": 101,
                                                "basis": "all_unique_local_training_question_ids"})
         self.assertEqual([row["id"] for row in result["taxonomy"]], ["literature"])
         self.assertEqual(result["taxonomy"][0]["candidateCount"], 2)
@@ -81,59 +91,66 @@ class TopicSnapshotTests(unittest.TestCase):
         self.assertEqual(result["training"]["q2"]["tags"], [])
         self.assertEqual(result["training"]["q2"]["status"], "unclassified")
         self.assertEqual(result["training"]["q2"]["evidence"], [])
+        self.assertEqual(next(row for row in result["candidates"] if row["id"] == "anime")["trainingCount"], 1, "A removed tag keeps its fixed raw assignment count")
         self.assertEqual(builder.tag_density(result)["training"], {
-            "tagAssignments": 2, "denominator": 51, "meanTagsPerQuestion": 2 / 51,
-            "distribution": {"0": 49, "1": 2, "2": 0, "3+": 0},
+            "tagAssignments": 2, "denominator": 101, "meanTagsPerQuestion": 2 / 101,
+            "distribution": {"0": 99, "1": 2, "2": 0, "3+": 0},
             "basis": "all_local_training_question_ids"})
         self.assertIsNone(builder.tag_density(result)["played"]["meanTagsPerQuestion"])
 
-    def test_ranked_selection_prunes_one_tag_then_reconsiders_alternatives(self):
-        # A one-slot selector makes the frequency transition explicit. The
-        # production selector's soft cap and evidence ranks have their own tests.
-        scenarios = [
-            ([['literature', 'cinema'], ['literature', 'cinema'], ['literature', 'music'],
-              ['music', 'cinema'], ['history', 'music'], ['cinema', 'history'], ['history']],
-             {'literature', 'cinema', 'history'}, ['music']),
-            ([['science', 'literature'], ['science', 'cinema'], ['literature', 'cinema'], ['cinema', 'literature']],
-             {'literature', 'science'}, ['cinema']),
-            ([['science', 'literature'], ['science', 'literature'], ['science', 'literature'],
-              ['cinema', 'literature'], ['science', 'cinema']], {'science'}, ['literature', 'cinema']),
-        ]
-        for choices, expected, removed_tags in scenarios:
-            with self.subTest(removed=removed_tags):
-                questions = [{"id": str(i)} for i in range(100)]
-                (self.root / "data/training.json").write_text(json.dumps({"questions": questions}))
-                names = sorted({tag for row in choices for tag in row})
-                seen_allowed = []
+    def test_threshold_only_filters_fixed_tags_and_never_promotes_an_alternative(self):
+        # The first candidate is the fixed tag. History is a frequent alternative,
+        # and cinema is also an alternative to science. Neither may replace a
+        # dropped tag, even when its candidate support clears the new threshold.
+        choices = ([['literature', 'history']] * 5 + [['cinema', 'history']] * 3
+                   + [['music', 'history'], ['science', 'cinema']])
+        raw_counts = {'literature': 5, 'cinema': 3, 'music': 1, 'science': 1, 'history': 0}
+        candidate_counts = {'literature': 5, 'cinema': 4, 'music': 1, 'science': 1, 'history': 9}
+        questions = [{"id": str(i)} for i in range(200)]
+        (self.root / "data/training.json").write_text(json.dumps({"questions": questions}))
+        inputs = {name: (self.root / name).read_bytes() for name in builder.INPUT_FILES}
 
-                def ranked(question):
-                    i = int(question['id'])
-                    return tuple({'tagId': tag, 'score': 3 - j / 10} for j, tag in enumerate(choices[i])) if i < len(choices) else ()
+        def ranked(question):
+            i = int(question['id'])
+            return tuple({'tagId': tag, 'score': 3 - j / 10} for j, tag in enumerate(choices[i])) if i < len(choices) else ()
 
-                def select(rows, allowed=None):
-                    seen_allowed.append(frozenset(allowed))
-                    row = next((r for r in rows if r['tagId'] in allowed), None)
-                    return {'tags': [row['tagId']] if row else [], 'status': 'tagged' if row else 'unclassified',
-                            'evidence': [{'tagId': row['tagId']}] if row else []}
+        def fixed_selection(rows):
+            # Deliberately accepts no whitelist: selecting with allowed=... is
+            # the regression this integration boundary must reject.
+            row = rows[0] if rows else None
+            return {'tags': [row['tagId']] if row else [], 'status': 'tagged' if row else 'unclassified',
+                    'evidence': [{'tagId': row['tagId'], 'marker': 'fixed'}] if row else []}
 
-                with patch.object(builder, 'topic_candidates', side_effect=ranked) as candidates, patch.object(
-                        builder, 'topic_result', side_effect=select), patch.object(
-                        builder, 'definitions', return_value=[{'id': tag, 'label': tag} for tag in names]):
-                    result = builder.build(self.root)
-                self.assertEqual(candidates.call_count, 100, 'Pruning never rescans source texts')
-                self.assertEqual(result['threshold']['minCount'], 2)
-                self.assertEqual({tag['id'] for tag in result['taxonomy']}, expected)
-                self.assertEqual(result['methodology']['selectionRounds'], len(removed_tags) + 1)
-                for step, removed in enumerate(removed_tags):
-                    self.assertEqual(seen_allowed[100 * step] - seen_allowed[100 * (step + 1)], {removed}, 'Remove one minimum-frequency tag, break ties by candidate support and then ID')
+        results = {}
+        with patch.object(builder, 'definitions', return_value=[{'id': tag, 'label': tag} for tag in raw_counts]):
+            for share, kept in ((.005, {'literature', 'cinema', 'music', 'science'}),
+                                (.01, {'literature', 'cinema'}), (.02, {'literature'})):
+                with self.subTest(share=share), patch.object(builder, 'topic_candidates', side_effect=ranked) as candidates, patch.object(
+                        builder, 'topic_result', side_effect=fixed_selection) as selection:
+                    result = builder.build(self.root, share=share)
+                    self.assertEqual(candidates.call_count, 200)
+                    self.assertEqual(selection.call_count, 200, 'Fixed choices are made once per question, without reselection')
+                results[share] = result
+                self.assertEqual({tag['id'] for tag in result['taxonomy']}, kept)
+                self.assertEqual(result['threshold']['minCount'], { .005: 1, .01: 2, .02: 4 }[share])
                 for tag in result['candidates']:
-                    assigned = sum(tag['id'] in row['tags'] for row in result['training'].values())
-                    self.assertEqual(tag['trainingCount'], assigned)
-                    self.assertEqual(tag['candidateCount'], sum(tag['id'] in row for row in choices))
-                    self.assertEqual(tag['retained'], tag['id'] in expected)
-                    self.assertTrue(assigned >= 2 if tag['retained'] else assigned == 0)
-                builder.publish(self.root, result)
-                validate_topics(self.root)
+                    self.assertEqual(tag['trainingCount'], raw_counts[tag['id']], 'Removed tags retain the original fixed count')
+                    self.assertEqual(tag['candidateCount'], candidate_counts[tag['id']])
+                    self.assertEqual(tag['trainingShare'], raw_counts[tag['id']] / 200)
+                    self.assertEqual(tag['retained'], tag['id'] in kept)
+                for i, row in result['training'].items():
+                    original = choices[int(i)][0] if int(i) < len(choices) else None
+                    self.assertEqual(row['tags'], [original] if original in kept else [])
+                self.assertEqual(result['training']['9']['tags'], [] if share >= .01 else ['science'], 'A removed science tag must not become cinema')
+        for lower, higher in ((.005, .01), (.01, .02)):
+            higher_tags = {tag['id'] for tag in results[higher]['taxonomy']}
+            for identifier, original in results[lower]['training'].items():
+                filtered = results[higher]['training'][identifier]
+                self.assertEqual(filtered['tags'], [tag for tag in original['tags'] if tag in higher_tags])
+                self.assertEqual(filtered['evidence'], [hit for hit in original['evidence'] if hit['tagId'] in higher_tags])
+        self.assertEqual({name: (self.root / name).read_bytes() for name in builder.INPUT_FILES}, inputs)
+        builder.publish(self.root, results[.01])
+        validate_topics(self.root)
 
     def test_changed_classifier_rebuilds_saved_metadata_without_changing_sources(self):
         before = {name: (self.root / name).read_bytes() for name in builder.INPUT_FILES}

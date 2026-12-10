@@ -19,11 +19,10 @@ def write(path, value):
 
 
 class ClassifierTests(unittest.TestCase):
-    def test_hundred_unique_candidates_and_no_parent_cycles(self):
+    def test_unique_candidates_and_no_parent_cycles(self):
         definitions = T.definitions()
-        self.assertEqual(len(definitions), 100)
         by_id = {row["id"]: row for row in definitions}
-        self.assertEqual(len(by_id), 100)
+        self.assertEqual(len(by_id), len(definitions))
         for row in definitions:
             seen = {row["id"]}
             parent = row["parent"]
@@ -32,6 +31,18 @@ class ClassifierTests(unittest.TestCase):
                 self.assertNotIn(parent, seen)
                 seen.add(parent)
                 parent = by_id[parent]["parent"]
+
+    def test_humor_and_memes_share_a_tag_but_wordplay_stays_separate(self):
+        labels = {row["id"]: row["label"] for row in T.definitions()}
+        self.assertEqual(labels["jokes"], "Юмор, анекдоты и мемы")
+        self.assertNotIn("internet_memes", labels)
+        joke = T.classify({"text": "Назовите героя этого анекдота.", "answer": "Штирлиц"})
+        meme = T.classify({"text": "Назовите мем, в котором отсылают к этой песне.", "answer": "Рикролл"})
+        wordplay = T.classify({"text": "Назовите этот языковой приём.", "answer": "Каламбур"})
+        self.assertEqual(joke["tags"], ["jokes"])
+        self.assertEqual(meme["tags"].count("jokes"), 1)
+        self.assertNotIn("internet", meme["tags"])
+        self.assertEqual(wordplay["tags"], ["wordplay"])
 
     def test_answer_comment_and_handout_are_real_inputs(self):
         answer = T.classify({"text": "Назовите этого человека.", "answer": "Пу́шкин."})
@@ -87,16 +98,18 @@ class ClassifierTests(unittest.TestCase):
             with self.subTest(text=text, tag=tag):
                 self.assertNotIn(tag, T.classify({"text": text})["tags"])
 
-    def test_multi_label_parent_rollup_and_preserved_russian_short_i(self):
+    def test_multiple_subjects_without_parent_duplicates(self):
         row = T.classify({"text": "Назовите сериал, в саундтреке которого звучит «Рапсодия в стиле блюз».",
                           "comment": "Рапсодия и другие композиции из саундтрека намекают на главного героя."})
         self.assertEqual(row["tags"], ["series", "music"])
-        # A removed narrow category can support its real parent, never a sibling.
+        self.assertEqual(T.filter_topics(row, {"cinema", "music"})["tags"], ["music"])
+        # A related topic may be a valid candidate without being assigned.
+        # Hiding a rare tag never substitutes its parent or its sibling.
         question = {"answer": "Аниме."}
         row = T.topic_result(T.topic_candidates(question), {"cinema", "sport"})
         self.assertEqual(row, T.classify(question, allowed={"cinema", "sport"}))
-        self.assertEqual(row["tags"], ["cinema"])
-        self.assertEqual(row["evidence"][0]["basis"], "subject_parent")
+        self.assertEqual(row["tags"], [])
+        self.assertEqual(row["reason"], "below_catalog_threshold")
         self.assertEqual(T.normalize("Йо́га, ёлка, Шекспи́р"), "йога, елка, шекспир")
         self.assertIn("poetry", T.classify({"text": "Назовите греческого поэта."})["tags"])
 
@@ -220,10 +233,10 @@ class SnapshotTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="samurai-topics-")
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
-        questions = [{"id": f"q{i}", "text": "Неопределённый объект", "answer": "Ответ", "comment": ""} for i in range(100)]
-        questions[0]["answer"] = "Документальный фильм"
-        questions[1]["answer"] = "Аниме"
-        questions[2]["answer"] = "Литература"
+        questions = [{"id": f"q{i}", "text": "Неопределённый объект", "answer": "Ответ", "comment": ""} for i in range(101)]
+        questions[0]["answer"] = "Фильм"
+        questions[1]["answer"] = "Кинематограф"
+        questions[2]["answer"] = "Аниме"
         self.training = {"questions": questions}
         self.history = {"tournaments": [{"id": 10, "included": True, "totalQuestions": 3, "canceledQuestions": [3]},
                                          {"id": 11, "included": False, "totalQuestions": 5}]}
@@ -237,18 +250,19 @@ class SnapshotTests(unittest.TestCase):
         write(self.root / "data/played-questions.json", self.played)
         write(self.root / "data/played-question-sources/packs/20.json", self.cache)
 
-    def test_threshold_counts_our_bank_once_per_tag_and_second_pass_rolls_to_retained_parent(self):
+    def test_threshold_hides_rare_tag_in_training_and_played_questions(self):
         result = B.build(self.root)
-        self.assertEqual(result["threshold"], {"share": .02, "minCount": 2, "denominator": 100, "basis": "all_unique_local_training_question_ids"})
+        self.assertEqual(result["threshold"], {"share": .01, "minCount": 2, "denominator": 101, "basis": "all_unique_local_training_question_ids"})
         self.assertEqual([tag["id"] for tag in result["taxonomy"]], ["cinema"])
         candidates = {row["id"]: row for row in result["candidates"]}
         self.assertEqual(candidates["cinema"]["trainingCount"], 2)
-        self.assertEqual(candidates["anime"]["trainingCount"], 0)
+        self.assertEqual(candidates["anime"]["trainingCount"], 1)
         self.assertEqual(candidates["anime"]["candidateCount"], 1)
         self.assertFalse(candidates["anime"]["retained"])
         self.assertEqual(result["training"]["q1"]["tags"], ["cinema"])
         self.assertEqual(result["training"]["q2"]["status"], "unclassified")
-        self.assertEqual(result["played"]["10:1"]["tags"], ["cinema"])
+        self.assertEqual(result["played"]["10:1"]["tags"], [])
+        self.assertEqual(result["played"]["10:1"]["reason"], "below_catalog_threshold")
         self.assertEqual(result["played"]["10:2"]["status"], "unavailable")
         self.assertTrue(result["played"]["10:3"]["cancelled"])
         self.assertEqual(result["coverage"]["playedTotal"], 3)
@@ -264,12 +278,12 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(result["coverage"]["playedWithText"], 0)
 
     def test_same_question_never_counts_twice_in_a_topic_and_boundary_uses_ceiling(self):
-        self.training["questions"][0]["answer"] = "Фильм, кино, кинофильм, документальное кино"
-        self.training["questions"].append({"id": "q100", "text": "Объект", "answer": "Ответ"})
+        self.training["questions"][0]["answer"] = "Фильм, кино, кинофильм"
+        self.training["questions"].extend({"id": f"q{i}", "text": "Объект", "answer": "Ответ"} for i in range(101, 201))
         write(self.root / "data/training.json", self.training)
         result = B.build(self.root)
         self.assertEqual(result["threshold"]["minCount"], 3)
-        self.assertEqual(next(row for row in result["candidates"] if row["id"] == "cinema")["candidateCount"], 2)
+        self.assertEqual(next(row for row in result["candidates"] if row["id"] == "cinema")["trainingCount"], 2)
         self.assertEqual(result["taxonomy"], [])
 
     def test_empty_bank_has_no_invented_tags_and_all_played_positions_remain_known_unknowns(self):
@@ -278,7 +292,7 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(result["threshold"]["denominator"], 0)
         self.assertEqual(result["threshold"]["minCount"], 0)
         self.assertEqual(result["taxonomy"], [])
-        self.assertEqual(len(result["candidates"]), 100)
+        self.assertEqual(len(result["candidates"]), len(T.definitions()))
         self.assertTrue(all(row["trainingShare"] == 0 and not row["retained"] for row in result["candidates"]))
         self.assertEqual(result["coverage"]["playedUnclassified"], 1)
 

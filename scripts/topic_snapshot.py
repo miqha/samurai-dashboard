@@ -21,7 +21,7 @@ def require(value, message):
 
 
 def validate_topics(root):
-    from build_topic_tags import browser_topics, classifier_fingerprint
+    from build_topic_tags import browser_topics, classifier_fingerprint, topic_threshold
     root = Path(root)
     bundle = read(root / "data/topic-tags.json")
     bank = read(root / "data/training.json")
@@ -42,9 +42,10 @@ def validate_topics(root):
                  if game.get("included") is True for number in range(1, game["totalQuestions"] + 1)}
     require(set(played) == positions, "Не совпадают позиции сыгранных вопросов")
     threshold = bundle.get("threshold", {})
-    minimum = (2 * len(training) + 99) // 100
-    require(threshold.get("share") == .02 and threshold.get("denominator") == len(training)
-            and threshold.get("minCount") == minimum, "Порог тегов не равен 2% собственной тренировочной базы")
+    expected_threshold = topic_threshold(len(training))
+    minimum = expected_threshold["minCount"]
+    percent = expected_threshold["share"] * 100
+    require(threshold == expected_threshold, f"Порог тегов не равен {percent:g}% собственной тренировочной базы")
     taxonomy = bundle.get("taxonomy", [])
     require(isinstance(taxonomy, list) and all(isinstance(tag, dict) and isinstance(tag.get("id"), str)
             and isinstance(tag.get("label"), str) and tag["label"].strip() for tag in taxonomy), "Некорректный словарь тегов")
