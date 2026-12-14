@@ -12,15 +12,14 @@ from base64 import b64encode
 from datetime import date, datetime, timezone
 import hashlib
 from html import escape, unescape
-from html.parser import HTMLParser
 import json
 import os
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import re
 import shutil
 import tempfile
-from urllib.parse import unquote, urlsplit
 
+from build_standalone import PageReferences
 from update_dashboard import validate_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -33,49 +32,18 @@ class PagesBuildError(ValueError):
     """The input or destination is unsafe or incomplete."""
 
 
-class _References(HTMLParser):
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.assets = []
-        self.script_position = None
-
-    def handle_starttag(self, tag, attributes):
-        attrs = dict(attributes)
-        if tag == "script":
-            if self.script_position is None:
-                self.script_position = self.getpos()
-            if attrs.get("src"):
-                self.assets.append(attrs["src"])
-            elif attrs.get("type") == "application/json" and attrs.get("data-view-src"):
-                self.assets.append(attrs["data-view-src"])
-        elif tag == "link" and "stylesheet" in attrs.get("rel", "").lower().split():
-            if attrs.get("href"):
-                self.assets.append(attrs["href"])
-
-
-def _asset_path(root, reference):
-    """Accept only simple relative local URLs, never arbitrary filesystem reads."""
-    parsed = urlsplit(reference)
-    path = PurePosixPath(unquote(parsed.path))
-    if (parsed.scheme or parsed.netloc or parsed.query or parsed.fragment
-            or not parsed.path or path.is_absolute() or ".." in path.parts
-            or "\\" in parsed.path or "\x00" in parsed.path):
-        raise PagesBuildError(f"Unsupported public asset URL: {reference!r}")
-    relative = path.as_posix()
-    source = root / relative
-    if not source.is_file() or source.is_symlink() or root not in source.resolve().parents:
-        raise PagesBuildError(f"Missing or unsafe public asset: {relative}")
-    if source.suffix not in (".js", ".css"):
-        raise PagesBuildError(f"Unexpected public asset type: {relative}")
-    return relative
-
-
 def public_asset_paths(root=ROOT):
     """Return the explicit public source allowlist, also usable by exporters."""
     root = Path(root).resolve()
-    parser = _References()
-    parser.feed((root / "index.html").read_text(encoding="utf-8"))
-    assets = {_asset_path(root, reference) for reference in parser.assets}
+    page = PageReferences((root / "index.html").read_text(encoding="utf-8"))
+    return _public_assets(root, page)
+
+
+def _public_assets(root, page):
+    try:
+        assets = {asset.local_path(root).relative_to(root).as_posix() for asset in page.assets}
+    except (ValueError, FileNotFoundError) as error:
+        raise PagesBuildError(str(error)) from error
     for name in ADDITIONAL_ASSETS:
         path = root / name
         if not path.is_file() or path.is_symlink() or root not in path.resolve().parents:
@@ -84,28 +52,23 @@ def public_asset_paths(root=ROOT):
     return tuple(sorted(assets))
 
 
-def _inject_configuration(html):
-    parser = _References()
-    parser.feed(html)
-    if parser.script_position is None:
+def _inject_configuration(html, page):
+    position = page.script_position
+    if position is None:
         raise PagesBuildError("index.html contains no scripts")
-    if "site-config.js" in parser.assets:
+    if any(asset.relative == "site-config.js" for asset in page.assets):
         raise PagesBuildError("Source index.html must keep its local configuration")
-    line, column = parser.script_position
-    position = sum(len(row) for row in html.splitlines(keepends=True)[:line - 1]) + column
     return html[:position] + '<script src="site-config.js"></script>\n  ' + html[position:]
 
 
-
-def _version_assets(html, version, integrity=None):
+def _version_assets(html, version, integrity):
     """Give every executable/style URL this release's cache key."""
-    def replace_tag(match):
-        tag = match.group(0)
-        parser = _References()
-        parser.feed(tag)
-        if not parser.assets:
-            return tag
-        reference = parser.assets[0]
+    result = []
+    cursor = 0
+    for asset in PageReferences(html).assets:
+        result.append(html[cursor:asset.start])
+        tag = html[asset.start:asset.end]
+        reference = asset.reference
         def replace_attribute(attr):
             value = attr.group(3) if attr.group(2) else attr.group(4)
             if unescape(value) != reference:
@@ -114,10 +77,12 @@ def _version_assets(html, version, integrity=None):
             return attr.group(1) + quote + escape(reference + "?v=" + version, quote=True) + quote
         rewritten = re.sub(r"((?<![\w-])(?:data-view-src|src|href)\s*=\s*)(?:([\"'])(.*?)\2|([^\s\"'=<>`]+))",
                       replace_attribute, tag, flags=re.IGNORECASE | re.DOTALL)
-        if "data-view-src" in tag and integrity and reference in integrity:
-            rewritten = rewritten[:-1] + f' data-view-integrity="{integrity[reference]}">'
-        return rewritten
-    return re.sub(r"<(?:script|link)\b[^>]*>", replace_tag, html, flags=re.IGNORECASE)
+        if asset.deferred:
+            rewritten = rewritten[:-1] + f' data-view-integrity="{integrity[asset.relative]}">'
+        result.append(rewritten)
+        cursor = asset.end
+    result.append(html[cursor:])
+    return "".join(result)
 
 
 def actions_url(repository):
@@ -175,44 +140,69 @@ def validate_saved_snapshot(root=ROOT):
     return history
 
 
+def _frame(digest, name, size):
+    """Preserve the release hash format, including unambiguous length boundaries."""
+    encoded = name.encode("utf-8")
+    digest.update(len(encoded).to_bytes(8, "big"))
+    digest.update(encoded)
+    digest.update(size.to_bytes(8, "big"))
+
+
+def _stage_assets(root, stage, assets, deferred, html, configuration):
+    """Hash the exact bytes being staged, including each deferred script's SRI."""
+    digest = hashlib.sha256()
+    settings = json.dumps(configuration, sort_keys=True, separators=(",", ":"))
+    for name, value in (("index.html", html), ("runtime-settings", settings)):
+        payload = value.encode("utf-8")
+        _frame(digest, name, len(payload))
+        digest.update(payload)
+    integrity = {}
+    for name in assets:
+        source, destination = root / name, stage / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        size = source.stat().st_size
+        _frame(digest, name, size)
+        checksum = hashlib.sha256() if name in deferred else None
+        with source.open("rb") as reader, destination.open("wb") as writer:
+            while chunk := reader.read(1024 * 1024):
+                writer.write(chunk)
+                digest.update(chunk)
+                if checksum is not None:
+                    checksum.update(chunk)
+            if writer.tell() != size:
+                raise PagesBuildError(f"Asset changed during build: {name}")
+        shutil.copystat(source, destination)
+        if checksum is not None:
+            integrity[name] = "sha256-" + b64encode(checksum.digest()).decode("ascii")
+    return digest.hexdigest(), integrity
+
+
 def build_pages(root=ROOT, output="_site", repository=None, published_at=None):
     root = Path(root).resolve()
     target = _destination(root, output)
     repository = repository if repository is not None else os.environ.get("GITHUB_REPOSITORY")
     action_link = actions_url(repository)
     history = validate_saved_snapshot(root)
-    assets = public_asset_paths(root)
-    html = _inject_configuration((root / "index.html").read_text(encoding="utf-8"))
+    html = (root / "index.html").read_text(encoding="utf-8")
+    page = PageReferences(html)
+    assets = _public_assets(root, page)
+    deferred = {asset.relative for asset in page.assets if asset.deferred}
+    html = _inject_configuration(html, page)
+    catalog = (root / "data/catalog.json").read_bytes()
     configuration = {"mode": "static", "actionsUrl": action_link,
                      "dataUpdatedAt": history["fetchedAt"], "cutoff": history["cutoff"],
                      "refreshMode": (history.get("source") or {}).get("refresh", {}).get("mode", "full"),
-                     "catalogVersion": hashlib.sha256((root / "data/catalog.json").read_bytes()).hexdigest(),
-                     "catalogFetchedAt": json.loads((root / "data/catalog.json").read_text(encoding="utf-8"))["fetchedAt"]}
-    digest = hashlib.sha256()
-    content = [("index.html", html.encode("utf-8")),
-               ("runtime-settings", json.dumps(configuration, sort_keys=True, separators=(",", ":")).encode("utf-8"))]
-    content.extend((name, (root / name).read_bytes()) for name in assets)
-    for name, payload in content:
-        # Length framing avoids ambiguous concatenations of names and contents.
-        encoded_name = name.encode("utf-8")
-        digest.update(len(encoded_name).to_bytes(8, "big")); digest.update(encoded_name)
-        digest.update(len(payload).to_bytes(8, "big")); digest.update(payload)
-    configuration["version"] = digest.hexdigest()
-    html = _version_assets(html, configuration["version"], {
-        name: "sha256-" + b64encode(hashlib.sha256(payload).digest()).decode("ascii")
-        for name, payload in content if name in ("training-data.js", "topic-tags-data.js", "year-review-role-art.js")
-    })
-    manifest = {**configuration, "publishedAt": _timestamp(published_at or datetime.now(timezone.utc).isoformat()),
-                "buildTool": BUILD_TOOL}
+                     "catalogVersion": hashlib.sha256(catalog).hexdigest(),
+                     "catalogFetchedAt": json.loads(catalog)["fetchedAt"]}
+    timestamp = _timestamp(published_at or datetime.now(timezone.utc).isoformat())
     target.parent.mkdir(parents=True, exist_ok=True)
     stage = Path(tempfile.mkdtemp(prefix=f".{target.name}-build-", dir=target.parent))
     backup = None
     keep_backup = False
     try:
-        for name in assets:
-            destination = stage / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(root / name, destination)
+        version, integrity = _stage_assets(root, stage, assets, deferred, html, configuration)
+        manifest = {**configuration, "version": version, "publishedAt": timestamp, "buildTool": BUILD_TOOL}
+        html = _version_assets(html, version, integrity)
         (stage / "index.html").write_text(html, encoding="utf-8")
         (stage / "site-config.js").write_text("window.SAMURAI_SITE=" + json.dumps(manifest, ensure_ascii=False, separators=(",", ":")) + ";\n", encoding="utf-8")
         (stage / "site-manifest.json").write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")

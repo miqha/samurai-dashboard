@@ -72,6 +72,16 @@ assert.equal(C.questions({ packages: fullArchive.packages, questions: [{ ...full
 assert.deepEqual(C.questions({ packages: fullArchive.packages, questions: [{ ...compactArchive.questions[0], packageId: 'unresolved' }] }), [], 'An unresolved reference cannot invent a package');
 const compactSession = C.createSession(normalizedCompact, { count: 3, difficulty: null }, 100, () => .99);
 assert.equal(C.validSession(JSON.parse(JSON.stringify(compactSession))), true, 'Sessions retain full package context and need no archive lookup');
+const prepared = C.prepareBank(compactArchive, { taxonomy: [{ id: 'topic', label: 'Тема' }], training: { 570: { tags: ['topic'] } } });
+assert.equal(prepared.packages, 2);
+assert.deepEqual(prepared.packageDifficulties, [sharedPackage.trueDl], 'Default difficulty is weighted by packages, not by their question counts');
+assert.equal(prepared.knownDifficultyQuestions, 2);
+assert.deepEqual(prepared.pool[0].topicLabels, { topic: 'Тема' });
+assert.equal(JSON.stringify(compactArchive), originalCompact, 'Preparing topics does not annotate the source archive');
+const isolated = C.createSession(prepared.pool, { count: 3 }, 100, () => .99);
+isolated.questions[0].package.trueDl = 9;
+assert.equal(isolated.questions[1].package.trueDl, sharedPackage.trueDl);
+assert.equal(prepared.pool[0].package.trueDl, 0, 'A saved session cannot change its source difficulty');
 // Sort published names by surname while preserving their original display form.
 assert.equal(C.authorSortKey({ name: 'Иван Карбовник' }), 'Карбовник');
 assert.equal(C.authorSortKey({ name: 'Иван Петрович Карбовник (Минск)' }), 'Карбовник');

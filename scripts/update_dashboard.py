@@ -339,6 +339,45 @@ def _save_diagnostic(root, stage, *, step, script, cutoff, error, completed=None
     return summary
 
 
+def _matches_training_script(stage):
+    """Compare the yearly publisher's compact JSON and JS without a second object graph.
+
+    Older exports with different whitespace or escaping fall back to semantic
+    comparison. Reading characters keeps U+2028 and U+2029 intact at block edges.
+    """
+    prefix = "window.SAMURAI_TRAINING_DATA = "
+    with (stage / "training-data.js").open(encoding="utf-8") as script, \
+            (stage / "data/training.json").open(encoding="utf-8") as source:
+        if script.read(len(prefix)) != prefix:
+            return False
+        while chunk := source.readline(256 * 1024):
+            expected = chunk.removesuffix("\n").replace("<", "\\u003c").replace(
+                "\u2028", "\\u2028").replace("\u2029", "\\u2029")
+            if script.read(len(expected)) != expected:
+                return False
+            if chunk.endswith("\n") and source.read(1):
+                return False
+        return script.read(3) in (";", ";\n")
+
+
+def _valid_standalone(path):
+    """Scan markers across block boundaries without retaining the entire HTML."""
+    forbidden = ('<script src="', '<link rel="stylesheet" href="')
+    required = "window.SAMURAI_DATA"
+    overlap = max(map(len, (*forbidden, required, "</html>"))) - 1
+    tail = ""
+    has_data = has_end = False
+    with path.open(encoding="utf-8") as source:
+        while block := source.read(256 * 1024):
+            chunk = tail + block
+            if any(marker in chunk for marker in forbidden):
+                return False
+            has_data = has_data or required in chunk
+            has_end = has_end or bool(re.search(r"</html>", chunk, re.IGNORECASE))
+            tail = chunk[-overlap:]
+    return has_data and has_end
+
+
 def validate_snapshot(stage, previous, cutoff):
     """Reject partial history, mismatched masks and incomplete metadata bundles."""
     stage = Path(stage)
@@ -494,7 +533,7 @@ def validate_snapshot(stage, previous, cutoff):
             and 'topic-tags-data.js' in (stage / "index.html").read_text(encoding="utf-8")):
         from topic_snapshot import validate_topics
         try:
-            validate_topics(stage)
+            validate_topics(stage, bank=training, history=history)
         except (ValueError, OSError, KeyError, TypeError) as error:
             raise UpdateError("Тематическая разметка не соответствует текущим вопросам. Прежний снимок сохранён.") from error
     # JavaScript and its JSON counterpart must carry the very same payload.
@@ -504,16 +543,17 @@ def validate_snapshot(stage, previous, cutoff):
                                   ("training-data.js", "training.json"),
                                   ("played-questions-data.js", "played-questions.json"),
                                   ("registration-training.js", "registration-training.json")):
+        if javascript == "training-data.js" and _matches_training_script(stage):
+            continue
         content = (stage / javascript).read_text(encoding="utf-8")
         match = re.search(r"window\.SAMURAI_[A-Z_]+\s*=\s*(\{.*\})\s*;\s*$", content, re.S)
         try:
             decoded = json.loads(match.group(1).replace("<\\/", "</")) if match else None
         except ValueError:
             decoded = None
-        _require(decoded == _read(stage / "data" / json_name), "HTML и данные обновлены несогласованно.")
-    html = (stage / "samurai-dashboard.html").read_text(encoding="utf-8")
-    _require("</html>" in html.lower() and "window.SAMURAI_DATA" in html
-             and '<script src="' not in html and '<link rel="stylesheet" href="' not in html,
+        expected = training if json_name == "training.json" else _read(stage / "data" / json_name)
+        _require(decoded == expected, "HTML и данные обновлены несогласованно.")
+    _require(_valid_standalone(stage / "samurai-dashboard.html"),
              "Не удалось собрать автономную HTML-страницу.")
 
 

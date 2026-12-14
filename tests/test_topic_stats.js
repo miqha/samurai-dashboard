@@ -71,6 +71,13 @@ assert.equal(pending.attempted, 1); assert.equal(pending.judged, 0); assert.equa
 const flat = Stats.summarizeTraining(data, { questions: bank }, [{ id: 'a', grade: 1, status: 'answered' }, { id: 'a', grade: 0, status: 'answered' }]);
 assert.equal(flat.rows[0].judged, 2, 'Flat scored rows can represent repeated attempts at the same question');
 assert.equal(flat.rows[0].rate, .5);
+const corrected = Stats.summarizeTraining(data, [
+  { id: 1, topicTags: ['literature'] }, { id: '1', topicTags: ['cinema', 'math', 'math', 'unknown'] },
+  { id: 2, topicTags: ['cinema'] }, { id: '2', topicTags: [] }, null
+]);
+assert.equal(corrected.coverage.poolQuestions, 2);
+assert.equal(corrected.coverage.taggedQuestions, 1);
+assert.deepEqual(corrected.rows.map(r => r.poolCount), [0, 1, 1], 'The latest duplicate replaces all prior tags and counts once per known topic');
 assert.equal(Stats.wilson(0, 0), null); assert.equal(Stats.wilson(2, 1), null);
 assert.ok(Stats.wilson(0, 10)[0] >= 0 && Stats.wilson(10, 10)[1] <= 1);
 assert.deepEqual(Stats.summarizeTraining(null, [], []).rows, []);

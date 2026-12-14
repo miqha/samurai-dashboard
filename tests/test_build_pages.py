@@ -1,4 +1,6 @@
 """Offline release checks: complete input, clean output and safe replacement."""
+from base64 import b64encode
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -9,6 +11,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import build_pages as P
+import build_standalone
 from test_update_dashboard import write_snapshot, write_derived
 
 
@@ -92,6 +95,45 @@ class PagesBuildTests(unittest.TestCase):
         self.assertNotIn('<script src="training-data.js', page)
         self.assertRegex(result["catalogVersion"], r"^[0-9a-f]{64}$")
 
+    def test_new_deferred_asset_keeps_exact_integrity_across_multiple_blocks(self):
+        index = self.root / "index.html"
+        marker = """<script data-views='training' data-view-src='./new.js'
+            data-view-global='SAMURAI_EXTRA' type='application/json'></script>"""
+        index.write_text(index.read_text().replace("</body>", marker + "\n</body>"))
+        payload = b"window.SAMURAI_EXTRA='" + b"A" * (1024 * 1024) + b"';\n"
+        (self.root / "new.js").write_bytes(payload)
+        result = self.build()
+        output = self.root / "_site"
+        page = (output / "index.html").read_text()
+        self.assertIn(f"data-view-src='./new.js?v={result['version']}'", page)
+        self.assertEqual((output / "new.js").read_bytes(), payload)
+        expected = b64encode(hashlib.sha256(payload).digest()).decode("ascii")
+        self.assertIn(f'data-view-integrity="sha256-{expected}"', page)
+
+    def test_portable_page_escapes_split_script_end_and_keeps_source_order(self):
+        index = self.root / "index.html"
+        marker = """<script data-views='training' data-view-src='new.js'
+            data-view-global='SAMURAI_EXTRA' type='application/json'></script>"""
+        index.write_text(index.read_text().replace('<script src="app.js"', marker + '\n<script src="app.js"'))
+        content = 'window.SAMURAI_EXTRA="'.ljust(256 * 1024 - 3, "я") + '</ScRiPt> конец";'
+        (self.root / "new.js").write_text(content, encoding="utf-8")
+        build_standalone.main(self.root)
+        page = (self.root / "samurai-dashboard.html").read_text(encoding="utf-8")
+        self.assertNotIn("data-view-src=", page)
+        self.assertIn(r'<\/script> конец";', page)
+        self.assertLess(page.index("window.SAMURAI_DATA"), page.index("window.SAMURAI_EXTRA"))
+        self.assertLess(page.index("window.SAMURAI_EXTRA"), page.index("window.app=true"))
+        self.assertIn("Apache license", page)
+
+    def test_failed_portable_build_retains_previous_page_and_removes_partial_output(self):
+        saved = self.root / "samurai-dashboard.html"
+        before = saved.read_bytes()
+        (self.root / "app.js").unlink()
+        with self.assertRaises(FileNotFoundError):
+            build_standalone.main(self.root)
+        self.assertEqual(saved.read_bytes(), before)
+        self.assertFalse(saved.with_suffix(".html.tmp").exists())
+
     def test_incomplete_snapshot_leaves_previous_artifact_intact(self):
         self.build()
         original = self.contents(self.root / "_site")
@@ -156,15 +198,20 @@ class PagesBuildTests(unittest.TestCase):
 
     def test_rejects_remote_traversal_query_and_symlink_assets(self):
         template = (self.root / "index.html").read_text()
-        for reference in ("https://example.com/app.js", "//example.com/app.js", "../app.js", "/app.js", "%2e%2e/app.js", "app.js?x=1", "app.js#fragment"):
+        for reference in ("https://example.com/app.js", "//example.com/app.js", "../app.js", "/app.js",
+                          "%2e%2e/app.js", "%2e%2e%5capp.js", "app.js?x=1", "app.js#fragment"):
             (self.root / "index.html").write_text(template.replace('src="app.js"', f'src="{reference}"'))
             with self.subTest(reference=reference), self.assertRaises(P.PagesBuildError):
                 self.build()
+            with self.subTest(reference=reference), self.assertRaises(ValueError):
+                build_standalone.main(self.root)
         (self.root / "index.html").write_text(template)
         (self.root / "app.js").unlink()
         (self.root / "app.js").symlink_to(self.root / "vendor/chart.js")
         with self.assertRaises(P.PagesBuildError):
             self.build()
+        with self.assertRaises(ValueError):
+            build_standalone.main(self.root)
 
     def test_repository_links_are_bounded_and_optional(self):
         for repository in ("https://github.com/x/y", "owner/repo?token=a", "owner/repo#main", "owner/repo/extra", "owner/..", "owner/.", "a@github.com/repo", "a b/repo"):

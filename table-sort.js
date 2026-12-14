@@ -7,6 +7,10 @@
 })(typeof window !== 'undefined' ? window : typeof globalThis !== 'undefined' ? globalThis : this, function (root) {
   'use strict';
   const states = new WeakMap();
+  // Named dashboard slots survive filters and searches. Keep only the user's
+  // choice on the slot, never a reference to the old table or its rows.
+  const savedSorts = new WeakMap();
+  const pendingMoves = new WeakMap();
   const collator = new Intl.Collator('ru', { numeric: true, sensitivity: 'base' });
   const ignoredClasses = ['table-sub', 'sample-small', 'muted-dash', 'table-sort-indicator'];
   let installedDocument = null;
@@ -79,7 +83,7 @@
 
   function cellAt(row, column) {
     let offset = 0;
-    for (const cell of Array.from(row.cells || [])) {
+    for (const cell of row.cells) {
       const span = Number(cell.colSpan) || 1;
       if (column >= offset && column < offset + span) return cell;
       offset += span;
@@ -97,20 +101,33 @@
     for (const header of state.headers) {
       const active = state.column === header.column && state.direction;
       const current = active === 'asc' ? 'ascending' : active === 'desc' ? 'descending' : 'none';
-      const next = active === 'asc' ? 'по убыванию' : active === 'desc' ? 'в исходном порядке' : 'по возрастанию';
-      header.cell.setAttribute('aria-sort', current);
-      header.button.title = `Нажмите: ${next}. Три нажатия: возрастание → убывание → исходный порядок.`;
-      header.button.setAttribute('aria-label', `${header.label}. ${active === 'asc' ? 'По возрастанию. ' : active === 'desc' ? 'По убыванию. ' : ''}Нажмите: ${next}.`);
+      if (header.current === current) continue;
+      header.current = current;
+      const next = active === 'asc' ? 'Сортировать по убыванию' : active === 'desc' ? 'Вернуть исходный порядок' : 'Сортировать по возрастанию';
+      if (active) header.cell.setAttribute('aria-sort', current);
+      else header.cell.removeAttribute('aria-sort');
+      const hint = header.cell.getAttribute('title');
+      const action = hint ? `${hint}. ${next}` : next;
+      header.button.title = action;
+      header.button.setAttribute('aria-label', `${header.label}. ${action}`);
       const icon = active === 'asc' ? '↑' : active === 'desc' ? '↓' : '↕';
       if (header.indicator.textContent !== icon) header.indicator.textContent = icon;
     }
+  }
+
+  function sortSlot(table) {
+    const parent = table.parentElement;
+    return parent?.id && parent.classList.contains('table-wrap') ? parent : null;
   }
 
   function ensureState(table) {
     let state = states.get(table);
     const row = headerRow(table);
     if (!row) return null;
-    if (!state) { state = { table, headerRow: row, headers: [], bodies: [], column: -1, direction: null }; states.set(table, state); }
+    if (!state) {
+      state = { table, headers: [], originals: new WeakMap(), column: -1, direction: null };
+      states.set(table, state);
+    }
     state.headerRow = row;
     const existing = new Map(state.headers.map(header => [header.cell, header]));
     state.headers = [];
@@ -119,7 +136,7 @@
       const span = Number(cell.colSpan) || 1;
       if (span !== 1) { column += span; continue; }
       let header = existing.get(cell);
-      if (!header) {
+      if (!header || header.button.parentElement !== cell || header.indicator.parentElement !== header.button) {
         const doc = table.ownerDocument;
         const label = normalized(primaryText(cell));
         let button = cell.children.length === 1 && cell.children[0].tagName === 'BUTTON' ? cell.children[0] : null;
@@ -136,42 +153,67 @@
         indicator.setAttribute('aria-hidden', 'true');
         button.appendChild(indicator);
         header = { cell, button, indicator, label, column };
+        cell.setAttribute('scope', 'col');
       }
       header.column = column;
-      cell.setAttribute('data-table-sort-column', String(column));
-      cell.setAttribute('scope', 'col');
+      if (cell.getAttribute('data-table-sort-column') !== String(column)) cell.setAttribute('data-table-sort-column', String(column));
       state.headers.push(header);
       column += span;
     }
-    const oldBodies = new Map(state.bodies.map(body => [body.node, body]));
-    state.bodies = Array.from(table.tBodies || []).map(node => {
-      const rows = Array.from(node.rows || []).filter(row => row !== state.headerRow);
-      const body = oldBodies.get(node) || { node, original: rows };
-      const current = new Set(rows), known = new Set(body.original);
-      body.original = body.original.filter(row => current.has(row)).concat(rows.filter(row => !known.has(row)));
-      return body;
-    });
-    updateHeaders(state);
+    const saved = savedSorts.get(sortSlot(table));
+    if (saved && state.headers.some(h => h.column === saved.column && h.label === saved.label)) {
+      state.column = saved.column;
+      state.direction = saved.direction;
+    }
     return state;
   }
 
   function applyOrder(state) {
-    for (const body of state.bodies) {
-      const originalIndex = new Map(body.original.map((row, index) => [row, index]));
-      const keys = new Map(body.original.map(row => [row, cellValue(cellAt(row, state.column))]));
-      const ordered = state.direction ? body.original.slice().sort((a, b) => compareValues(keys.get(a), keys.get(b), state.direction) || originalIndex.get(a) - originalIndex.get(b)) : body.original;
-      const current = Array.from(body.node.rows || []).filter(row => row !== state.headerRow);
-      if (ordered.some((row, index) => row !== current[index])) ordered.forEach(row => body.node.appendChild(row));
+    updateHeaders(state);
+    for (const body of state.table.tBodies) {
+      const previous = state.originals.get(body);
+      if (!state.direction && !previous) continue;
+      const current = Array.from(body.rows).filter(row => row !== state.headerRow);
+      let original = current;
+      if (previous) {
+        // Retain the original order of surviving rows, followed by new entries.
+        const remaining = new Set(current);
+        original = previous.filter(row => remaining.delete(row)).concat(Array.from(remaining));
+      }
+      let ordered = original;
+      if (state.direction) {
+        state.originals.set(body, original);
+        // Stable sort preserves original tie order, even after changing columns.
+        ordered = original.map(row => ({ row, key: cellValue(cellAt(row, state.column)) }))
+          .sort((a, b) => compareValues(a.key, b.key, state.direction))
+          .map(item => item.row);
+      } else {
+        state.originals.delete(body);
+      }
+      const firstChange = ordered.findIndex((row, index) => row !== current[index]);
+      if (firstChange !== -1) {
+        for (let i = firstChange; i < ordered.length; i++) body.appendChild(ordered[i]);
+        if (observer && body.isConnected) pendingMoves.set(body, ordered);
+      }
     }
+  }
+
+  function setOrder(state, header, direction) {
+    state.column = header.column;
+    state.direction = direction === 'asc' || direction === 'desc' ? direction : null;
+    const slot = sortSlot(state.table);
+    if (slot) {
+      if (state.direction) savedSorts.set(slot, { column: header.column, label: header.label, direction });
+      else savedSorts.delete(slot);
+    }
+    applyOrder(state);
   }
 
   function sort(table, column, direction) {
     const state = ensureState(table);
-    if (!state || !state.headers.some(header => header.column === Number(column))) return false;
-    state.column = Number(column);
-    state.direction = direction === 'asc' || direction === 'desc' ? direction : null;
-    updateHeaders(state);
-    applyOrder(state);
+    const header = state?.headers.find(item => item.column === Number(column));
+    if (!header) return false;
+    setOrder(state, header, direction);
     return true;
   }
 
@@ -184,12 +226,11 @@
 
   function activate(cell) {
     const table = cell.closest('table'), state = table && ensureState(table);
-    if (!state) return;
-    const column = Number(cell.getAttribute('data-table-sort-column'));
-    const direction = state.column !== column || !state.direction ? 'asc' : state.direction === 'asc' ? 'desc' : null;
-    sort(table, column, direction);
-    const header = state.headers.find(header => header.column === column);
-    if (liveRegion && header) liveRegion.textContent = `${header.label}: ${direction === 'asc' ? 'по возрастанию' : direction === 'desc' ? 'по убыванию' : 'исходный порядок'}.`;
+    const header = state?.headers.find(item => item.cell === cell);
+    if (!header) return;
+    const direction = state.column !== header.column || !state.direction ? 'asc' : state.direction === 'asc' ? 'desc' : null;
+    setOrder(state, header, direction);
+    if (liveRegion) liveRegion.textContent = `${header.label}: ${direction === 'asc' ? 'по возрастанию' : direction === 'desc' ? 'по убыванию' : 'исходный порядок'}.`;
   }
 
   function install(doc) {
@@ -218,19 +259,40 @@
     if (typeof root.MutationObserver === 'function') {
       observer = new root.MutationObserver(records => {
         const scopes = new Set();
+        const bodies = new Set();
         for (const record of records) {
           const owner = record.target.nodeType === 1 ? record.target : record.target.parentElement;
+          if (owner?.isConnected === false || owner?.classList?.contains('table-sort-indicator')) continue;
+          if (owner?.tagName === 'TBODY') {
+            bodies.add(owner);
+            continue;
+          }
           const table = owner && owner.closest && owner.closest('table');
-          if (table) scopes.add(table);
-          for (const node of Array.from(record.addedNodes || [])) {
-            if (node.nodeType !== 1) continue;
+          if (table) {
+            scopes.add(table);
+            continue;
+          }
+          for (const node of record.addedNodes || []) {
+            if (node.nodeType !== 1 || node.isConnected === false || node.ownerSVGElement) continue;
             if (node.tagName === 'TABLE') scopes.add(node);
             else if (node.querySelectorAll) node.querySelectorAll('table').forEach(table => scopes.add(table));
           }
         }
+        // A reorder generates one or more mutations per row. Verify the final
+        // sequence once per body so genuine concurrent inserts still get sorted.
+        for (const body of bodies) {
+          const moved = pendingMoves.get(body);
+          pendingMoves.delete(body);
+          const rows = body.rows;
+          if (moved && rows.length === moved.length && moved.every((row, i) => row === rows[i])) continue;
+          const table = body.closest('table');
+          if (table) scopes.add(table);
+        }
         scopes.forEach(refresh);
       });
-      observer.observe(doc.documentElement || doc, { childList: true, subtree: true, characterData: true });
+      observer.observe(doc.documentElement || doc, {
+        childList: true, subtree: true, characterData: true, attributeFilter: ['data-sort-value']
+      });
     }
   }
 

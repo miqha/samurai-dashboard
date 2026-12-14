@@ -21,12 +21,12 @@ class Node {
   click() { if (!this.disabled && this.onclick) this.onclick({ target: this }); }
 }
 function environment(storage = new Map(), initialNow = 100000) {
-  let now = initialNow; const intervalCallbacks = [], audioEvents = [], charts = [];
+  let now = initialNow; const intervalCallbacks = new Set(), audioEvents = [], charts = [];
   const section = new Node('section', { class: 'view active' }); const mount = new Node('div', { id: 'trainingRoot' }, section); section.children.push(mount);
   const doc = { querySelector: selector => selector === '#trainingRoot' ? mount : section.querySelector(selector), addEventListener() {}, createElement: tag => new Node(tag) };
   class ClockDate extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   class Audio { constructor() { this.state = 'running'; this.currentTime = 0; this.destination = {}; } createOscillator() { return { type: '', frequency: {}, connect() {}, start(t) { audioEvents.push({ now, t }); }, stop() {} }; } createGain() { return { gain: { setValueAtTime() {}, linearRampToValueAtTime() {}, exponentialRampToValueAtTime() {} }, connect() {} }; } }
-  const runtime = { document: doc, localStorage: { getItem: k => storage.get(k) || null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k) }, setInterval: cb => intervalCallbacks.push(cb), setTimeout: cb => { cb(); return 1; }, AudioContext: Audio, Date: ClockDate, console, Blob: class {}, URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, scrollY: 0, scrollTo() {} }; runtime.window = runtime;
+  const runtime = { document: doc, localStorage: { getItem: k => storage.get(k) || null, setItem: (k, v) => storage.set(k, String(v)), removeItem: k => storage.delete(k) }, setInterval: cb => { intervalCallbacks.add(cb); return cb; }, clearInterval: cb => intervalCallbacks.delete(cb), setTimeout: cb => { cb(); return 1; }, AudioContext: Audio, Date: ClockDate, console, Blob: class {}, URL: { createObjectURL: () => 'blob:test', revokeObjectURL() {} }, scrollY: 0, scrollTo() {} }; runtime.window = runtime;
   vm.createContext(runtime); for (const file of ['training-core.js', 'training.js']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', file), 'utf8'), runtime, { filename: file });
   const questions = Array.from({ length: 5 }, (_, i) => ({ id: `q${i + 1}`, text: `Вопрос ${i + 1}: текст без ответа`, answer: `КАНОН ${i + 1}`, authors: [{ id: 'a', name: 'Автор А' }], package: { id: `p${i}`, name: 'Тестовый пакет', trueDl: 5 }, sourceUrl: 'https://example.com/question' }));
   const options = { data: { questions }, active: true, recommendedDifficulty: 5, colors: { green: '#1', red: '#2', gray: '#3' }, chart: (id, option) => charts.push({ id, option }), base: () => ({ xAxis: { axisLabel: {} }, yAxis: {}, tooltip: {}, series: [] }) };
@@ -35,13 +35,14 @@ function environment(storage = new Map(), initialNow = 100000) {
   function click(id) { node(id).click(); }
   function change(id, value) { const n = node(id); if (typeof value === 'boolean') n.checked = value; else n.value = value; if (n.onchange) n.onchange({ target: n }); }
   function input(answer) { const n = node('trainingAnswer'); assert.equal(n.disabled, false); n.value = answer; n.oninput({ target: n }); }
-  function advance(ms) { now += ms; intervalCallbacks.forEach(cb => cb()); }
+  function advance(ms, runTimer = true) { now += ms; if (runTimer) intervalCallbacks.forEach(cb => cb()); }
   function begin() { click('trainingStart'); if (mount.querySelector('#trainingStartTimer')) click('trainingStartTimer'); }
   function next() { click('trainingNext'); if (mount.querySelector('#trainingStartTimer')) click('trainingStartTimer'); }
-  return { begin, next, runtime, storage, mount, section, render, node, click, change, input, advance, audioEvents, charts, options, now: () => now, session: () => JSON.parse(storage.get('samurai-training-session-v1') || 'null'), history: () => JSON.parse(storage.get('samurai-training-history-v1') || '[]') };
+  return { begin, next, runtime, storage, mount, section, intervalCallbacks, render, node, click, change, input, advance, audioEvents, charts, options, now: () => now, session: () => JSON.parse(storage.get('samurai-training-session-v1') || 'null'), history: () => JSON.parse(storage.get('samurai-training-history-v1') || '[]') };
 }
 // Reading is explicit for every question, including after reload and navigation.
 let env = environment(); env.render(); env.click('trainingStart');
+assert.equal(env.intervalCallbacks.size, 0, 'Reading does not schedule a background timer');
 assert.equal(env.session().status, 'reading'); assert.equal(env.session().clock, null);
 assert.match(env.mount.textContent, /Вопрос [1-5]: текст без ответа/); assert.doesNotMatch(env.mount.textContent, /КАНОН/);
 assert.equal(env.node('trainingAnswer').disabled, true); assert.equal(env.node('trainingClock').textContent, '60');
@@ -50,6 +51,9 @@ env.advance(180000); assert.equal(env.session().status, 'reading'); assert.equal
 const readingStorage = env.storage; env = environment(readingStorage, env.now() + 360000); env.render();
 assert.equal(env.session().status, 'reading'); assert.equal(env.node('trainingClock').textContent, '60');
 env.click('trainingStartTimer'); assert.equal(env.session().status, 'running');
+assert.equal(env.intervalCallbacks.size, 1);
+env.render();
+assert.equal(env.intervalCallbacks.size, 1, 'Rendering a running session must not duplicate the clock');
 env.advance(12000); env.input('Проверка отсчёта'); env.click('trainingSubmit'); assert.equal(env.session().attempts[0].elapsed, 12);
 env.click('trainingNext'); assert.equal(env.session().status, 'reading'); assert.equal(env.session().clock, null);
 env.advance(90000); assert.equal(env.session().status, 'reading'); assert.equal(env.node('trainingClock').textContent, '60');
@@ -76,12 +80,14 @@ assert.equal(env.session().index, 1);
 assert.equal(env.node('trainingClock').textContent, '60');
 // Pause disables answer entry, excludes time, and survives a reload.
 env.advance(10000); env.click('trainingPause'); assert.equal(env.node('trainingAnswer').disabled, true);
+assert.equal(env.intervalCallbacks.size, 0, 'Pausing stops the clock until the next resume');
 const pausedStorage = env.storage; env.advance(90000); assert.equal(env.node('trainingClock').textContent, '50');
 env = environment(pausedStorage, env.now()); env.render(); assert.equal(env.node('trainingClock').textContent, '50'); assert.equal(env.session().paused, true);
 env.click('trainingPause'); env.input('Спорная версия'); env.advance(10000); env.click('trainingSubmit');
 assert.equal(env.session().attempts[1].elapsed, 20); assert.equal(env.session().attempts[1].grade, null);
 // Background time locks only the current question at 70 seconds, preserving a draft.
 env.next(); env.input('Фоновый ответ'); env.runtime.SamuraiTrainingView.setActive(false); env.section.classList.toggle('active', false); env.advance(71000);
+assert.equal(env.intervalCallbacks.size, 0, 'Background timeout clears the timer without waiting for the user to return');
 assert.equal(env.session().status, 'locked'); assert.equal(env.session().index, 2); assert.equal(env.session().attempts[2].answer, 'Фоновый ответ'); assert.equal(env.session().attempts[2].elapsed, 70);
 env.section.classList.toggle('active', true); env.runtime.SamuraiTrainingView.setActive(true); env.render(); assert.equal(env.node('trainingClock').textContent, '✓');
 // Early finish does not count remaining questions as missed; results require a separate click.
@@ -109,6 +115,14 @@ assert.equal(env.session().attempts[1].answer, ''); assert.equal(env.session().a
 env.next(); env.click('trainingSubmit'); assert.equal(env.session().attempts[2].status, 'empty'); assert.equal(env.session().attempts[2].grade, 0);
 // Live sound has one pulse at50 and two at60; the submission phase starts at10.
 env.next(); env.advance(50000); assert.equal(env.audioEvents.length, 1); env.advance(10000); assert.equal(env.audioEvents.length, 3); assert.equal(env.node('trainingClock').textContent, '10'); assert.equal(env.node('trainingPhase').textContent, 'СДАЧА ОТВЕТА'); env.advance(10000); assert.equal(env.session().status, 'locked');
+// Typing across a signal or the deadline can beat the next timer callback.
+env = environment(); env.render(); env.begin();
+env.advance(50000, false); env.input('Черновик'); env.advance(100);
+assert.equal(env.audioEvents.length, 1, 'Typing does not swallow or duplicate a signal');
+env.advance(20000, false); env.input('За пределами времени');
+assert.equal(env.session().status, 'locked');
+assert.equal(env.session().attempts[0].answer, 'Черновик');
+assert.equal(env.intervalCallbacks.size, 0);
 // Empty source data keeps existing history accessible and never starts invented questions.
 env = environment(new Map(), 0); env.options.data.questions = []; env.render(); assert.equal(env.node('trainingStart').disabled, true); assert.match(env.mount.textContent, /Вопросы пока не загружены/); env.begin(); assert.equal(env.session(), null);
 // Invalid/no-match inputs disable start and recover through the same controls.
@@ -339,6 +353,24 @@ assert.equal(topicBeforeBank.runtime.SamuraiTrainingView.prepareTopic('literatur
 topicBeforeBank.render();
 assert.equal(topicBeforeBank.node('trainingTopic').value, 'literature');
 assert.match(topicBeforeBank.node('trainingAvailability').textContent, /Доступно: 2/);
+// A refreshed bank or annotation snapshot must invalidate derived counts
+// even when the number of questions and selected filters did not change.
+const refreshed = environment();
+addTopics(refreshed); refreshed.render();
+const topicTable = refreshed.mount.querySelector('.training-topic-table');
+refreshed.change('trainingTopic', 'literature');
+refreshed.change('trainingCount', '5');
+assert.equal(refreshed.mount.querySelector('.training-topic-table'), topicTable, 'Topic and count changes preserve the sorted availability table');
+assert.match(refreshed.node('trainingAvailability').textContent, /Доступно: 2/);
+refreshed.runtime.SAMURAI_TOPICS.training = { q5: { tags: ['literature'], status: 'tagged' } };
+refreshed.render();
+assert.match(refreshed.node('trainingAvailability').textContent, /Доступно: 1/);
+refreshed.options.data.questions = refreshed.options.data.questions.map(q => q.id === 'q5' ? { ...q, package: { ...q.package, trueDl: 9 } } : q);
+refreshed.render();
+assert.equal(refreshed.node('trainingStart').disabled, true);
+refreshed.change('trainingDifficulty', '9');
+refreshed.click('trainingStart');
+assert.deepEqual(refreshed.session().questions.map(q => q.id), ['q5']);
 env = environment(); addTopics(env); env.render();
 assert.ok(env.node('trainingTopic'));
 assert.match(env.mount.textContent, /Что тренировать дальше/);

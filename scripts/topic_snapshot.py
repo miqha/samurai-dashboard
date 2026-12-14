@@ -1,18 +1,11 @@
 """Cache and verify thematic annotations against their exact local inputs."""
-import hashlib
 import json
 from pathlib import Path
 import re
 
-INPUTS = ("data/training.json", "data/played-questions.json", "data/dashboard.json")
-
 
 def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
-
-
-def input_hashes(root):
-    return {name: hashlib.sha256((root / name).read_bytes()).hexdigest() for name in INPUTS}
 
 
 def require(value, message):
@@ -20,18 +13,21 @@ def require(value, message):
         raise ValueError(message)
 
 
-def validate_topics(root):
-    from build_topic_tags import browser_topics, classifier_fingerprint, topic_threshold
+def validate_topics(root, *, bank=None, history=None):
+    """Reuse the snapshot validator's decoded inputs, still checking on-disk hashes."""
+    from build_topic_tags import browser_topics, classifier_fingerprint, input_hashes, topic_threshold
     root = Path(root)
     bundle = read(root / "data/topic-tags.json")
-    bank = read(root / "data/training.json")
-    history = read(root / "data/dashboard.json")
     require(bundle.get("schemaVersion") == 1, "Неизвестный формат тематической разметки")
     source = bundle.get("source", {})
     hashes = source.get("inputSha256", {})
     require(all(hashes.get(name) == digest for name, digest in input_hashes(root).items()),
             "Тематическая разметка рассчитана по другому снимку")
     require(source.get("classifierSha256") == classifier_fingerprint(), "Изменились правила тематической разметки")
+    if bank is None:
+        bank = read(root / "data/training.json")
+    if history is None:
+        history = read(root / "data/dashboard.json")
     training = bundle.get("training")
     played = bundle.get("played")
     require(isinstance(training, dict) and isinstance(played, dict), "Нет полного списка размеченных вопросов")

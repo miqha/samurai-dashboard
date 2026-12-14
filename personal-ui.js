@@ -33,7 +33,7 @@
     // Only an actual change of available names/years recreates the toolbar.
     const toolbarKey = JSON.stringify([players.map(p => [p.id, p.name]), years]);
     if (mount.dataset.personalToolbarKey !== toolbarKey) {
-      mount.innerHTML = `<div class="personal-toolbar"><label class="personal-player-label">Кто вы за столом?<select id="personalPlayer"><option value="">Выберите своё имя</option>${players.map(p => `<option value="${e(p.id)}">${e(p.name)}</option>`).join('')}</select></label><label>Год выступлений<select id="personalYear"><option value="all">Вся история</option>${years.map(y => `<option value="${y}">${y} год</option>`).join('')}</select></label><span class="personal-toolbar-note">Ваш путь в составе команды<br>Перфоманс — турнирный балл B</span></div><div id="personalContent"></div>`;
+      mount.innerHTML = `<div class="personal-toolbar"><label class="personal-player-label">Кто вы за столом?<select id="personalPlayer"><option value="">Выберите своё имя</option>${players.map(p => `<option value="${e(p.id)}">${e(p.name)}</option>`).join('')}</select></label><label>Год выступлений<select id="personalYear"><option value="all">Вся история</option>${years.map(y => `<option value="${y}">${y} год</option>`).join('')}</select></label><span class="personal-toolbar-note">Ваш путь в составе команды<br>Перфоманс — турнирный балл B</span></div><div id="personalContent" data-view-content></div>`;
       mount.dataset.personalToolbarKey = toolbarKey;
     }
     doc.querySelector('#personalPlayer').value = playerId;

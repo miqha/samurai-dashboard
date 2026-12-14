@@ -155,7 +155,7 @@ const context = {
 };
 context.window = context;
 vm.createContext(context);
-for (const file of ['personal-stats.js', 'personal-ui.js']) {
+for (const file of ['personal-stats.js', 'personal-ui.js', 'dashboard-runtime.js']) {
   vm.runInContext(fs.readFileSync(path.join(root, file), 'utf8'), context, { filename: file });
 }
 vm.runInContext(source, context, { filename: 'app.js' });

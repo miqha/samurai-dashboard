@@ -102,9 +102,13 @@
       return;
     }
     const stats = Stats.summarizePlayed(data, context.selected || []);
+    draw(context, mount, data, stats);
+  }
+
+  function draw(context, mount, data, stats) {
     if (state.detailId && !stats.rows.some(row => row.id === state.detailId)) state.detailId = '';
     mount.innerHTML = markup(stats, data, state);
-    const redraw = () => render(context);
+    const redraw = () => draw(context, mount, data, stats);
     const showDetail = id => { state.detailId = id; state.showAll = false; state.trainMessage = ''; redraw(); root.document.querySelector('#questionTopicDetails')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' }); };
     const minimum = mount.querySelector('#topicsMinQuestions'); if (minimum) minimum.onchange = event => { state.minQuestions = Number(event.target.value); redraw(); };
     const sort = mount.querySelector('#topicsSort'); if (sort) sort.onchange = event => { state.sort = event.target.value; redraw(); };

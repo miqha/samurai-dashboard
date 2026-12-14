@@ -10,24 +10,25 @@
   overflow: hidden;
 }
 .year-review-banner {
-  min-height: 192px;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  flex-direction: column;
-  gap: 14px;
-  padding: clamp(20px, 3.2vw, 45px);
-  margin-bottom: 18px;
+  padding: 23px clamp(22px, 2.5vw, 40px);
+  background-image: linear-gradient(90deg, #080f2b 0%, #080f2b 34%, transparent 76%), var(--year-review-art);
+  background-repeat: no-repeat;
+  background-size: 100% 100%, 62% auto;
+  background-position: center, right 55%;
+  border-radius: var(--radius);
 }
-.year-review-banner h2 {
-  color: #fff8ea;
-  font-size: clamp(32px, 5vw, 61px);
-  font-weight: 760;
-  letter-spacing: -.06em;
-  line-height: 1;
-  margin: 0 0 8px;
+.team-place { color: #eadfcf; font-size: 13px; font-weight: 500; }
+.team-place span { color: #ffc968; margin: 0 4px; }
+#yearReviewBannerTitle {
+  margin: 4px 0 15px;
+  font-size: clamp(26px, 2.55vw, 41px);
+  font-weight: 680;
+  letter-spacing: -.04em;
+  line-height: 1.1;
+  max-width: 62%;
+  text-wrap: balance;
 }
-.year-review-banner p { margin: 0; color: #f0dfc7; font-size: 15px; }
+.year-review-banner button:focus-visible { outline-color: #fff; }
 .year-review-banner-cta,
 .year-story-link {
   font: inherit;
@@ -194,8 +195,24 @@
   .year-figures { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .year-highlights, .year-facts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+@media (max-width: 740px) {
+  .year-review-banner {
+    padding: 18px;
+    background-image: linear-gradient(90deg, #080f2b 0%, #080f2bde 40%, #080f2b10 78%), var(--year-review-art);
+    background-size: cover;
+    background-position: right center;
+  }
+  .team-place { font-size: 11px; }
+  #yearReviewBannerTitle { font-size: clamp(22px, 5.9vw, 28px); }
+  .year-review-banner-cta { min-height: 42px; }
+}
+@media (max-width: 360px) {
+  .year-review-banner {
+    background-image: linear-gradient(90deg, #080f2b 0%, #080f2bd9 49%, transparent 85%), var(--year-review-art);
+  }
+}
 @media (max-width: 620px) {
-  .year-review-banner, .year-review-hero {
+  .year-review-hero {
     background-image: linear-gradient(90deg, #070d29 0%, #070d29e8 40%, #070d2973 100%), var(--year-review-art);
     background-position: right 53%;
   }

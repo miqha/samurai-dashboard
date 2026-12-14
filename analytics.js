@@ -30,10 +30,10 @@
   };
   const canceledSet = t => new Set((Array.isArray(t.canceledQuestions) ? t.canceledQuestions : []).map(x => finite(typeof x === 'object' && x ? x.number : x)).filter(x => x !== null));
   const roundsOf = t => (Array.isArray(t.questionQty) ? t.questionQty : []).map(finite).filter(q => q !== null && q > 0).map(Math.floor);
-  const questionCount = t => {
-    const rounds = roundsOf(t);
-    return Math.max(0, Math.floor(finite(t.totalQuestions) || 0), rounds.reduce((a, b) => a + b, 0), maskArray(t).length, Array.isArray(t.fieldRates) ? t.fieldRates.length : 0);
-  };
+  const questionCount = (t, mask, rounds) => Math.max(
+    0, Math.floor(finite(t.totalQuestions) || 0), rounds.reduce((a, b) => a + b, 0),
+    mask.length, Array.isArray(t.fieldRates) ? t.fieldRates.length : 0
+  );
   const percentile = t => {
     const n = finite(t.fieldSize), p = finite(t.position);
     return n !== null && n > 1 && p !== null && p >= 1 && p <= n ? 100 * (n - p) / (n - 1) : null;
@@ -78,12 +78,16 @@
     });
   }
 
-  function questionDetails(tournaments) {
+  // Only the detailed views need people and authors. Aggregates use the same
+  // positions, but need neither a credit lookup nor a roster on every row.
+  function questionRows(tournaments, detailed) {
     const rows = [];
     validGames(tournaments).forEach((t, ti) => {
-      const count = questionCount(t), mask = maskArray(t), canceled = canceledSet(t), rounds = roundsOf(t);
-      const players = people(t.players), editors = people(t.editors);
-      const credits = (Array.isArray(t.questionCredits) ? t.questionCredits : []).map(c => {
+      const mask = maskArray(t), canceled = canceledSet(t), rounds = roundsOf(t);
+      const count = questionCount(t, mask, rounds);
+      const tournamentKey = t.id !== undefined ? String(t.id) : '@' + ti;
+      const players = detailed && people(t.players), editors = detailed && people(t.editors);
+      const credits = detailed && (Array.isArray(t.questionCredits) ? t.questionCredits : []).map(c => {
         const authors = creditedPeople(c.authors);
         const from = finite(c.from !== undefined && c.from !== null ? c.from : Array.isArray(c.questions) && c.questions[0] !== null ? c.questions[0] : 1);
         const to = finite(c.to !== undefined && c.to !== null ? c.to : Array.isArray(c.questions) && c.questions[1] !== null ? c.questions[1] : count);
@@ -97,10 +101,14 @@
         const result = raw === 1 || raw === '1' ? 1 : raw === 0 || raw === '0' ? 0 : null;
         const rawRate = finite(Array.isArray(t.fieldRates) ? t.fieldRates[number - 1] : null);
         const rate = rawRate !== null && rawRate >= 0 && rawRate <= 1 ? rawRate : null;
+        if (!detailed) {
+          rows.push({ tournamentKey, number, round, slot: number - roundStart, result, fieldRate: rate });
+          continue;
+        }
         const authorGroups = new Map();
         for (const c of credits) if (number >= c.from && number <= c.to && !authorGroups.has(c.id)) authorGroups.set(c.id, { id: c.id, name: c.name, authors: c.authors });
         rows.push({
-          tournamentId: t.id, tournamentKey: t.id !== undefined ? String(t.id) : '@' + ti,
+          tournamentId: t.id, tournamentKey,
           tournamentName: t.name || 'Без названия', date: t.date || '',
           number, round, slot: number - roundStart, result, raw: raw === undefined ? null : raw,
           fieldRate: rate, fieldCount: finite(Array.isArray(t.fieldCounts) ? t.fieldCounts[number - 1] : null),
@@ -112,6 +120,8 @@
     });
     return rows;
   }
+
+  const questionDetails = tournaments => questionRows(tournaments, true);
 
   function tallyQuestions(details) {
     let takes = 0, misses = 0, unknownAnswers = 0, fieldQuestions = 0, expected = 0, fieldTakes = 0;
@@ -145,33 +155,26 @@
     return finite(t.position);
   }
 
-  function longestStreak(tournaments, result) {
-    let longest = 0;
-    for (const t of validGames(tournaments)) {
-      const mask = maskArray(t), canceled = canceledSet(t);
-      let current = 0;
-      for (let i = 0; i < questionCount(t); i++) {
-        const v = mask[i];
-        current = !canceled.has(i + 1) && (v === result || v === String(result)) ? current + 1 : 0;
-        longest = Math.max(longest, current);
-      }
-    }
-    return longest;
-  }
-
   function aggregate(tournaments, details) {
-    const ts = validGames(tournaments), qs = details || questionDetails(ts), tally = tallyQuestions(qs);
+    const ts = validGames(tournaments), qs = details || questionRows(ts, false), tally = tallyQuestions(qs);
     const scores = ts.map(t => finite(t.score)).filter(v => v !== null);
     const percentiles = ts.map(percentile).filter(v => v !== null);
     const performances = ts.map(performance).filter(v => v !== null);
-    const maskGames = ts.filter(t => {
-      const canceled = canceledSet(t);
-      return maskArray(t).some((v, i) => !canceled.has(i + 1) && (v === 0 || v === 1 || v === '0' || v === '1'));
-    }).length;
+    let maskGames = 0, masksPresentGames = 0, scheduledQuestions = 0, canceledQuestions = 0;
+    let wins = 0, podiums = 0;
+    for (const t of ts) {
+      const mask = maskArray(t), canceled = canceledSet(t), count = questionCount(t, mask, roundsOf(t));
+      scheduledQuestions += count;
+      for (const q of canceled) if (q >= 1 && q <= count) canceledQuestions++;
+      if (mask.length) masksPresentGames++;
+      if (mask.some((v, i) => !canceled.has(i + 1) && (v === 0 || v === 1 || v === '0' || v === '1'))) maskGames++;
+      const rank = firstRank(t);
+      if (rank === 1) wins++;
+      if (rank !== null && rank <= 3) podiums++;
+    }
     return {
       games: ts.length, tournaments: ts.length, ...tally,
-      totalQuestions: qs.length, scheduledQuestions: ts.reduce((n, t) => n + questionCount(t), 0),
-      canceledQuestions: ts.reduce((n, t) => n + Array.from(canceledSet(t)).filter(q => q >= 1 && q <= questionCount(t)).length, 0),
+      totalQuestions: qs.length, scheduledQuestions, canceledQuestions,
       officialScore: scores.reduce((a, b) => a + b, 0), score: scores.reduce((a, b) => a + b, 0),
       officialScoreGames: scores.length, avgScore: mean(scores),
       avgPercentile: mean(percentiles), percentile: mean(percentiles), medianPercentile: median(percentiles), percentileGames: percentiles.length,
@@ -179,25 +182,36 @@
       minPerformance: performances.length ? Math.min(...performances) : null,
       maxPerformance: performances.length ? Math.max(...performances) : null,
       performanceGames: performances.length, missingPerformanceGames: ts.length - performances.length,
-      wins: ts.filter(t => firstRank(t) === 1).length,
-      podiums: ts.filter(t => firstRank(t) !== null && firstRank(t) <= 3).length,
+      wins, podiums,
       topQuartile: percentiles.filter(p => p >= 75).length,
-      maskGames, masksPresentGames: ts.filter(t => maskArray(t).length > 0).length,
+      maskGames, masksPresentGames,
       masksCoverage: { games: divide(maskGames, ts.length), questions: divide(tally.knownAnswers, qs.length) },
       eligible: ts.length >= 3
     };
   }
 
+  const tournamentStats = tournament => aggregate([tournament]);
+
   function trend(tournaments) {
     return validGames(tournaments).slice().sort(chronology).map(t => ({
-      ...aggregate([t]), id: t.id, name: t.name || 'Без названия', date: t.date || '',
+      ...tournamentStats(t), id: t.id, name: t.name || 'Без названия', date: t.date || '',
       type: t.type, typeName: t.typeName, position: finite(t.position), fieldSize: finite(t.fieldSize),
       percentile: percentile(t), performance: performance(t), editors: people(t.editors), players: people(t.players)
     }));
   }
 
   function summarize(tournaments) {
-    const ts = validGames(tournaments), qs = questionDetails(ts), result = aggregate(ts, qs);
+    const ts = validGames(tournaments), qs = questionRows(ts, false), result = aggregate(ts, qs);
+    let longestTakeStreak = 0, longestMissStreak = 0, takes = 0, misses = 0, previous;
+    for (const q of qs) {
+      // A gap (cancelled question) or the first question of a game ends a run.
+      if (previous?.tournamentKey !== q.tournamentKey || previous.number + 1 !== q.number) takes = misses = 0;
+      takes = q.result === 1 ? takes + 1 : 0;
+      misses = q.result === 0 ? misses + 1 : 0;
+      longestTakeStreak = Math.max(longestTakeStreak, takes);
+      longestMissStreak = Math.max(longestMissStreak, misses);
+      previous = q;
+    }
     const timeline = trend(ts);
     const ranked = timeline.filter(t => t.performance !== null).sort((a, b) => b.performance - a.performance || chronology(a, b));
     const rankedLargeField = ranked.filter(t => t.fieldSize >= 20);
@@ -205,7 +219,7 @@
     return {
       ...result,
       excludedGames: (Array.isArray(tournaments) ? tournaments : []).filter(t => t && t.included === false).length,
-      longestTakeStreak: longestStreak(ts, 1), longestMissStreak: longestStreak(ts, 0),
+      longestTakeStreak, longestMissStreak,
       firstRoundRate: tallyQuestions(qs.filter(q => q.round === 1)).takeRate,
       lastRoundRate: tallyQuestions(qs.filter(q => q.round === lastRound.get(q.tournamentKey))).takeRate,
       best: ranked[0] || null, worst: ranked.length ? ranked[ranked.length - 1] : null,
@@ -215,7 +229,7 @@
   }
 
   function questionGroups(tournaments, keyOf, labelOf) {
-    const ts = validGames(tournaments), details = questionDetails(ts), groups = new Map();
+    const ts = validGames(tournaments), details = questionRows(ts, false), groups = new Map();
     const tournamentMap = new Map(ts.map((t, i) => [t.id !== undefined ? String(t.id) : '@' + i, t]));
     for (const q of details) {
       const key = keyOf(q);
@@ -239,10 +253,10 @@
   function rosterGroups(tournaments, kind) {
     const groups = new Map();
     for (const t of validGames(tournaments)) {
-      const roster = people(t[kind]);
+      const roster = people(t[kind === 'pairs' ? 'players' : kind]);
       const entries = kind === 'pairs' ? [] : roster.map(p => ({ id: p.id, name: p.name }));
       if (kind === 'pairs') {
-        const players = people(t.players).sort((a, b) => a.id.localeCompare(b.id));
+        const players = roster.sort((a, b) => a.id.localeCompare(b.id));
         for (let i = 0; i < players.length; i++) for (let j = i + 1; j < players.length; j++) entries.push({ id: players[i].id + '|' + players[j].id, name: players[i].name + ' + ' + players[j].name, players: [players[i], players[j]] });
       }
       for (const e of entries) {
@@ -271,7 +285,7 @@
 
 
   return {
-    version: '2.0.0', filter, summarize, byQuestion, byRound, byPlayer, pairs, byEditor, byAuthor, questionDetails, trend, percentile, performance,
+    version: '2.0.0', filter, summarize, byQuestion, byRound, byPlayer, pairs, byEditor, byAuthor, questionDetails, tournamentStats, trend, percentile, performance,
     methodology: {
       rates: 'Все доли 0..1; перцентили 0..100. Доли взятий взвешены числом известных ответов 0/1. Неизвестные и снятые вопросы исключены.',
       performance: 'Перфоманс — официальный турнирный балл B (rating.b), выбранный пользователем. Среднее и медиана считаются по турнирам с известным B; каждый турнир имеет одинаковый вес. B=0 и рассчитанный B при inRating=false сохраняются. B учитывает место и силу поля, но не включает trueDL напрямую. Полный балл турнира не приписывается отдельным вопросам, турам и авторским диапазонам.',

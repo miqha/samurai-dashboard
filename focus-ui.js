@@ -88,7 +88,11 @@
     const Core = root.SamuraiFocusCore;
     if (!Core?.build) { mount.innerHTML = '<div class="notice">Не удалось загрузить расчёты фокуса команды.</div>'; return; }
     const stats = Core.build({ selected: context.selected, playedData: context.playedData, trainingData: context.trainingData, difficultyData: context.difficultyData });
-    const refresh = () => render(context);
+    draw(context, mount, stats);
+  }
+
+  function draw(context, mount, stats) {
+    const refresh = () => draw(context, mount, stats);
     state.trainMessage = '';
     mount.innerHTML = markup(stats, state);
     root.SamuraiMistakesView?.render({ mount: mount.querySelector('#focusMistakesRoot'), data: stats.mistakes, onTrain: context.onTrain, openTournament: context.openTournament });

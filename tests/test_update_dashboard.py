@@ -151,6 +151,30 @@ class UpdateRunnerTests(unittest.TestCase):
     def assert_clean_staging(self):
         self.assertEqual(list((self.root / ".updates/temp").iterdir()), [])
 
+    def test_training_validation_handles_escaped_unicode_and_detects_late_divergence(self):
+        source = self.root / "data/training.json"
+        script = self.root / "training-data.js"
+        training = json.loads(source.read_text())
+        training["description"] = "ю" * (256 * 1024) + "</script>\u2028\u2029конец"
+        compact = json.dumps(training, ensure_ascii=False, separators=(",", ":"))
+        escaped = compact.replace("<", "\\u003c").replace("\u2028", "\\u2028").replace("\u2029", "\\u2029")
+        source.write_text(compact + "\n", encoding="utf-8")
+        write_derived(self.root)
+        history = json.loads((self.root / "data/dashboard.json").read_text())
+        script.write_text("window.SAMURAI_TRAINING_DATA = " + escaped + ";\n", encoding="utf-8")
+        updater.validate_snapshot(self.root, history, history["cutoff"])
+        script.write_text("window.SAMURAI_TRAINING_DATA = " + escaped.replace("конец", "ошибка") + ";\n", encoding="utf-8")
+        with self.assertRaisesRegex(updater.UpdateError, "несогласованно"):
+            updater.validate_snapshot(self.root, history, history["cutoff"])
+
+    def test_validation_detects_external_reference_on_html_block_boundary(self):
+        target = self.root / "samurai-dashboard.html"
+        target.write_text('<html><script>window.SAMURAI_DATA={};</script>'.ljust(256 * 1024 - 5)
+                          + '<script src="elsewhere.js"></script></html>')
+        history = json.loads((self.root / "data/dashboard.json").read_text())
+        with self.assertRaisesRegex(updater.UpdateError, "автономную"):
+            updater.validate_snapshot(self.root, history, history["cutoff"])
+
     def test_success_uses_fixed_arguments_moscow_date_and_never_overwrites_sources(self):
         events = []
         result = self.run_update(report=events.append)

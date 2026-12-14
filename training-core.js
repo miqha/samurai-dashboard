@@ -25,10 +25,14 @@
     if (parts.length === 2 && !/^(?:\p{L}\.)+$/u.test(parts[0]) && !isGivenName(parts[0]) && isGivenName(parts[1])) return parts[0];
     return parts.pop() || '';
   }
-  function compareAuthors(a, b) {
-    const idA = String(a.id), idB = String(b.id);
-    return authorCollator.compare(authorSortKey(a), authorSortKey(b)) || authorCollator.compare(cleanAuthorName(a.name), cleanAuthorName(b.name)) || authorCollator.compare(idA, idB) || (idA < idB ? -1 : idA > idB ? 1 : 0);
+  function authorOrder(author) {
+    return { author, surname: authorSortKey(author), name: cleanAuthorName(author.name), id: String(author.id) };
   }
+  function compareOrder(a, b) {
+    return authorCollator.compare(a.surname, b.surname) || authorCollator.compare(a.name, b.name) ||
+      authorCollator.compare(a.id, b.id) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
+  }
+  function compareAuthors(a, b) { return compareOrder(authorOrder(a), authorOrder(b)); }
   function normalizeAnswer(value) {
     // Only literal variants are accepted. In particular, C++ ≠ C and 2 ≠ 20.
     return String(value || '').normalize('NFC').toLocaleLowerCase('ru').replace(/ё/g, 'е').replace(/\s+/g, ' ').trim().replace(/[.!?]+$/u, '').trim();
@@ -38,58 +42,136 @@
     if (!normalized) return false;
     return [question.answer, ...(Array.isArray(question.acceptedAnswers) ? question.acceptedAnswers : [])].some(candidate => typeof candidate === 'string' && normalizeAnswer(candidate) === normalized);
   }
+  function questionAuthors(records) {
+    const result = new Map();
+    for (const author of Array.isArray(records) ? records : []) {
+      if (!author?.name) continue;
+      const id = String(author.id || author.name);
+      const entry = { id, name: String(author.name) };
+      if (typeof author.surname === 'string') entry.surname = author.surname;
+      if (typeof author.lastName === 'string') entry.lastName = author.lastName;
+      result.set(id, entry);
+    }
+    return [...result.values()];
+  }
+  const normalizePackage = p => ({ ...p, trueDl: finite(p.trueDl) ? p.trueDl : null });
   function questions(data) {
-    const seen = new Set();
-    const packagesById = new Map((data && Array.isArray(data.packages) ? data.packages : []).filter(p => p && p.id != null).map(p => [String(p.id), p]));
-    const records = Array.isArray(data) ? data : data && Array.isArray(data.questions) ? data.questions : [];
-    return records.map(record => {
-      if (!record || typeof record !== 'object') return record;
+    const result = [], seen = new Set(), packagesById = new Map();
+    // Keep compact archives compact in memory. A session gets its own package
+    // copy when the questions are chosen, including for legacy inline records.
+    for (const p of Array.isArray(data?.packages) ? data.packages : []) {
+      if (p?.id != null) packagesById.set(String(p.id), normalizePackage(p));
+    }
+    const records = Array.isArray(data) ? data : Array.isArray(data?.questions) ? data.questions : [];
+    for (const record of records) {
+      if (record?.id == null) continue;
+      const id = String(record.id);
+      if (!id.trim() || seen.has(id)) continue;
+      const hasText = typeof record.text === 'string' && record.text.trim();
+      const media = Array.isArray(record.media) ? record.media : [];
+      const answer = typeof record.answer === 'string' ? record.answer : '';
+      if (!hasText && !media.length && record.flags?.missingQuestionText !== true) continue;
+      if (!answer.trim() && record.flags?.missingAnswer !== true) continue;
+      const pack = record.package ? normalizePackage(record.package) :
+        record.packageId != null && packagesById.get(String(record.packageId));
+      if (!pack) continue;
+      seen.add(id);
       const { packageId, ...q } = record;
-      // Compact archives store each package once. Sessions and older archives
-      // already carry the full package; both normalize to the same runtime form.
-      return { ...q, package: q.package || (packageId != null ? packagesById.get(String(packageId)) : undefined) };
-    }).filter(q => {
-      const hasText = q && typeof q.text === 'string' && q.text.trim();
-      const hasMedia = q && Array.isArray(q.media) && q.media.length > 0;
-      const hasAnswer = q && typeof q.answer === 'string' && q.answer.trim();
-      const publishedWithoutAnswer = q && q.flags && q.flags.missingAnswer === true;
-      const publishedWithoutText = q && q.flags && q.flags.missingQuestionText === true;
-      if (!q || q.id == null || !String(q.id).trim() || !hasText && !hasMedia && !publishedWithoutText || !hasAnswer && !publishedWithoutAnswer || !q.package || seen.has(String(q.id))) return false;
-      seen.add(String(q.id)); return true;
-    }).map(q => ({ ...q, id: String(q.id), text: typeof q.text === 'string' && q.text.trim() ? q.text : q.flags && q.flags.missingQuestionText === true ? 'В источнике отсутствует текст вопроса.' : 'Вопрос содержит приложение.', answer: typeof q.answer === 'string' ? q.answer : '', acceptedAnswers: (Array.isArray(q.acceptedAnswers) ? q.acceptedAnswers : []).filter(v => typeof v === 'string'), authors: [...new Map((Array.isArray(q.authors) ? q.authors : []).filter(a => a && a.name).map(a => [String(a.id || a.name), { id: String(a.id || a.name), name: String(a.name), ...(typeof a.surname === 'string' ? { surname: a.surname } : {}), ...(typeof a.lastName === 'string' ? { lastName: a.lastName } : {}) }])).values()], media: Array.isArray(q.media) ? q.media : [], package: { ...q.package, trueDl: finite(q.package.trueDl) ? q.package.trueDl : null } }));
+      q.id = id;
+      q.text = hasText ? record.text : record.flags?.missingQuestionText === true ? 'В источнике отсутствует текст вопроса.' : 'Вопрос содержит приложение.';
+      q.answer = answer;
+      q.acceptedAnswers = Array.isArray(record.acceptedAnswers) ? record.acceptedAnswers.filter(v => typeof v === 'string') : [];
+      q.authors = questionAuthors(record.authors);
+      q.media = media;
+      q.package = pack;
+      result.push(q);
+    }
+    return result;
   }
   function authors(pool) {
     const result = new Map();
-    pool.forEach(q => q.authors.forEach(a => { const item = result.get(a.id) || { ...a, questions: 0 }; item.questions++; result.set(a.id, item); }));
-    return [...result.values()].sort(compareAuthors);
+    for (const q of pool) {
+      for (const author of q.authors) {
+        const row = result.get(author.id);
+        if (row) row.questions++;
+        else result.set(author.id, { ...author, questions: 1 });
+      }
+    }
+    return [...result.values()].map(authorOrder).sort(compareOrder).map(row => row.author);
+  }
+  function attachTopics(pool, data) {
+    const labels = new Map((Array.isArray(data && data.taxonomy) ? data.taxonomy : []).filter(t => t && typeof t.id === 'string').map(t => [t.id, String(t.label || t.id)]));
+    for (const q of pool) {
+      const annotation = data?.training?.[String(q.id)];
+      const tags = [];
+      for (const id of Array.isArray(annotation?.tags) ? annotation.tags : []) {
+        if (labels.has(id) && !tags.includes(id)) tags.push(id);
+      }
+      q.topicTags = tags;
+      q.topicLabels = Object.fromEntries(tags.map(id => [id, labels.get(id)]));
+      q.topicStatus = annotation?.status || 'unavailable';
+    }
+    return pool;
   }
   function withTopics(pool, data) {
-    const labels = new Map((Array.isArray(data && data.taxonomy) ? data.taxonomy : []).filter(t => t && typeof t.id === 'string').map(t => [t.id, String(t.label || t.id)]));
-    return pool.map(q => {
-      const annotation = data && data.training && data.training[String(q.id)];
-      const tags = [...new Set((annotation && Array.isArray(annotation.tags) ? annotation.tags : []).filter(id => typeof id === 'string' && labels.has(id)))];
-      return { ...q, topicTags: tags, topicLabels: Object.fromEntries(tags.map(id => [id, labels.get(id)])), topicStatus: annotation && annotation.status || 'unavailable' };
-    });
+    return attachTopics(pool.map(q => ({ ...q })), data);
+  }
+  function prepareBank(data, topics) {
+    // questions() already returns new records. Enrich those once and keep
+    // both the raw archive and the separately exported withTopics() immutable.
+    const pool = attachTopics(questions(data), topics);
+    const packages = new Set(), rated = new Map(), difficulties = new Set();
+    let knownDifficultyQuestions = 0;
+    for (const q of pool) {
+      const key = q.package.id || q.package.name;
+      packages.add(key);
+      if (!finite(q.package.trueDl)) continue;
+      rated.set(key, q.package.trueDl);
+      difficulties.add(q.package.trueDl);
+      knownDifficultyQuestions++;
+    }
+    return {
+      pool, authors: authors(pool), packages: packages.size, knownDifficultyQuestions,
+      packageDifficulties: [...rated.values()].sort((a, b) => a - b),
+      difficulties: [...difficulties].sort((a, b) => a - b)
+    };
+  }
+  function matchesTopic(q, topic) {
+    return !topic || topic === 'all' || Array.isArray(q.topicTags) && q.topicTags.includes(String(topic));
+  }
+  function playable(q) {
+    if (q.flags?.missingAnswer === true) return false;
+    if (q.flags?.missingQuestionText !== true) return true;
+    return Array.isArray(q.media) && q.media.some(m =>
+      (m?.role === 'question' || m?.role === 'handout') && typeof m.url === 'string' && m.url.trim());
   }
   function candidates(pool, config, seenIds) {
-    const seen = new Set((seenIds || []).map(String));
+    const seen = config.excludeSeen && seenIds?.length ? new Set(seenIds.map(String)) : null;
+    const author = config.author && config.author !== 'all' ? String(config.author) : null;
+    const format = config.format && config.format !== 'all' ? config.format : null;
+    const difficulty = finite(config.difficulty) ? config.difficulty : null;
     const selectedAuthors = Array.isArray(config.authors) ? new Set(config.authors.map(String)) : null;
     const selectedQuestions = Array.isArray(config.questionIds) ? new Set(config.questionIds.map(String)) : null;
-    const excludedPackages = new Set((Array.isArray(config.excludePackageIds) ? config.excludePackageIds : []).map(String));
+    const excludedPackages = Array.isArray(config.excludePackageIds) && config.excludePackageIds.length ? new Set(config.excludePackageIds.map(String)) : null;
+    // An empty registration must not fall back to the full manual list.
+    if (config.registrationId && !selectedAuthors?.size) return [];
     return pool.filter(q => {
-      if (config.topic && config.topic !== 'all' && !(Array.isArray(q.topicTags) && q.topicTags.includes(String(config.topic)))) return false;
+      if (!matchesTopic(q, config.topic)) return false;
       if (selectedQuestions && !selectedQuestions.has(String(q.id))) return false;
-      // A registration without matched author IDs must fail closed. Empty is
-      // not the same as the unrestricted manual author selector.
-      if (config.registrationId && (!selectedAuthors || !selectedAuthors.size)) return false;
+      if (seen?.has(q.id)) return false;
+      if (format && (q.package.type || 'kvrm') !== format) return false;
+      if (difficulty !== null && !(finite(q.package.trueDl) && Math.abs(q.package.trueDl - difficulty) <= config.tolerance + 1e-10)) return false;
+      if (author !== null && !q.authors.some(a => a.id === author)) return false;
       if (selectedAuthors && !q.authors.some(a => selectedAuthors.has(a.id))) return false;
-      if (excludedPackages.has(String(q.package.id))) return false;
+      if (excludedPackages?.has(String(q.package.id))) return false;
       if (config.registrationId && (q.package.ratingTournamentIds || [q.package.ratingTournamentId]).some(id => String(id) === String(config.registrationId))) return false;
       // Retain incomplete source records in the archive, but never offer an
       // unanswerable record or expose a source omission as a training question.
-      if (q.flags && (q.flags.missingAnswer === true || q.flags.missingQuestionText === true && !(Array.isArray(q.media) ? q.media : []).some(m => m && ['question', 'handout'].includes(m.role) && typeof m.url === 'string' && m.url.trim()))) return false;
-      return (!config.author || config.author === 'all' || q.authors.some(a => a.id === String(config.author))) && (!config.format || config.format === 'all' || (q.package.type || 'kvrm') === config.format) && (!finite(config.difficulty) || finite(q.package.trueDl) && Math.abs(q.package.trueDl - config.difficulty) <= config.tolerance + 1e-10) && (!config.excludeSeen || !seen.has(q.id));
+      return playable(q);
     });
+  }
+  function registrationAvailable(preset, includePast) {
+    return Boolean(preset && (includePast || preset.status === 'active' || preset.status === 'upcoming'));
   }
   function registrations(data, now, includePast) {
     const instant = finite(now) ? now : Date.now();
@@ -97,7 +179,7 @@
       const start = Date.parse(t.dateStart), end = Date.parse(t.dateEnd);
       const status = t.teamResultsAvailable === true ? 'played' : Number.isFinite(end) && end <= instant ? 'past' : Number.isFinite(start) && start > instant ? 'upcoming' : Number.isFinite(start) && Number.isFinite(end) && start <= instant && instant < end ? 'active' : 'unknown';
       return { ...t, status };
-    }).filter(t => includePast || ['active', 'upcoming'].includes(t.status)).sort((a, b) => {
+    }).filter(t => registrationAvailable(t, includePast)).sort((a, b) => {
       const order = { active: 0, upcoming: 1, past: 2, played: 2, unknown: 3 };
       return order[a.status] - order[b.status] || (['past', 'played'].includes(a.status) ? Date.parse(b.dateStart) - Date.parse(a.dateStart) : Date.parse(a.dateStart) - Date.parse(b.dateStart)) || Number(a.tournamentId) - Number(b.tournamentId);
     });
@@ -214,5 +296,10 @@
     if (session.status === 'reading') return session.clock === null && !session.paused && current(session).status === 'unplayed';
     return session.status !== 'running' || session.clock && [session.clock.startedAt, session.clock.thinkDeadline, session.clock.submitDeadline].every(finite) && session.clock.thinkDeadline === session.clock.startedAt + 60000 && session.clock.submitDeadline === session.clock.thinkDeadline + 10000 && (!session.paused || finite(session.clock.pausedAt) && session.clock.pausedAt >= session.clock.startedAt && session.clock.pausedAt < session.clock.submitDeadline);
   }
-  return { normalizeAnswer, literalMatch, questions, authorSortKey, compareAuthors, authors, withTopics, candidates, registrations, registrationConfig, shuffle, createSession, startTimer, current, elapsed, phase, remaining, lock, advance, pause, resume, next, finish, grade, summary, progress, validSession };
+  return {
+    normalizeAnswer, literalMatch, questions, authorSortKey, compareAuthors, authors, withTopics, prepareBank,
+    matchesTopic, candidates, registrations, registrationAvailable, registrationConfig, shuffle, createSession,
+    startTimer, current, elapsed, phase, remaining, lock, advance, pause, resume, next, finish, grade,
+    summary, progress, validSession
+  };
 });

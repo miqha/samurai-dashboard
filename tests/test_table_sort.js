@@ -24,6 +24,7 @@ class Element {
   get textContent() { return this.childNodes.map(node => node.textContent).join(''); }
   set textContent(value) { this.childNodes.forEach(node => { node.parentElement = null; }); this.childNodes = []; if (String(value)) this.appendChild(new TextNode(value, this.ownerDocument)); }
   setAttribute(name, value) { this.attrs.set(name, String(value)); }
+  removeAttribute(name) { this.attrs.delete(name); }
   getAttribute(name) { return this.attrs.has(name) ? this.attrs.get(name) : null; }
   appendChild(node) { if (node.parentElement) node.parentElement.childNodes.splice(node.parentElement.childNodes.indexOf(node), 1); this.childNodes.push(node); node.parentElement = this; return node; }
   removeChild(node) { this.childNodes.splice(this.childNodes.indexOf(node), 1); node.parentElement = null; }
@@ -83,7 +84,7 @@ assert.ok(observed, 'Dynamic tables are observed');
 const headers = t.tHead.rows[0].cells;
 headers.forEach((header, index) => {
   assert.equal(header.getAttribute('data-table-sort-column'), String(index));
-  assert.equal(header.getAttribute('aria-sort'), 'none');
+  assert.equal(header.getAttribute('aria-sort'), null);
   assert.equal(header.children[0].tagName, 'BUTTON');
 });
 const clicked = doc.dispatch('click', headers[2].children[0]);
@@ -95,12 +96,12 @@ assert.deepEqual(ids(t), [1, 0, 3, 2], 'Second click: descending, missing still 
 assert.equal(headers[2].getAttribute('aria-sort'), 'descending');
 doc.dispatch('click', headers[2].children[0]);
 assert.deepEqual(ids(t), [0, 1, 2, 3], 'Third click restores the inserted order exactly');
-assert.equal(headers[2].getAttribute('aria-sort'), 'none');
+assert.equal(headers[2].getAttribute('aria-sort'), null);
 doc.dispatch('click', headers[1].children[0]);
 assert.deepEqual(ids(t), [3, 1, 0, 2], 'Dates compare chronologically across years');
 doc.dispatch('click', headers[0].children[0]);
 assert.deepEqual(ids(t), [2, 1, 3, 0], 'Switching columns starts ascending');
-assert.equal(headers[1].getAttribute('aria-sort'), 'none');
+assert.equal(headers[1].getAttribute('aria-sort'), null);
 S.sort(t, 3, 'asc');
 assert.deepEqual(ids(t), [0, 2, 1, 3], 'Percentages compare numerically');
 S.sort(t, 3, null);
@@ -131,7 +132,7 @@ const secondHeader = second.tHead.rows[0].cells[0];
 assert.ok(secondHeader.children[0].classList.contains('table-sort-button'), 'A newly rendered table is enhanced');
 S.sort(second, 0, 'desc');
 assert.deepEqual(ids(second), [1, 0, 2], 'Explicit source values take priority over displayed ratios');
-assert.equal(headers[0].getAttribute('aria-sort'), 'none', 'Sorting state is independent for each table');
+assert.equal(headers[0].getAttribute('aria-sort'), null, 'Sorting state is independent for each table');
 S.sort(second, 0, null);
 const keyboard = doc.dispatch('keydown', secondHeader, { key: 'Enter' });
 assert.ok(keyboard.prevented);
@@ -139,5 +140,53 @@ assert.equal(secondHeader.getAttribute('aria-sort'), 'ascending', 'Enter support
 const buttonKeyboard = doc.dispatch('keydown', secondHeader.children[0], { key: 'Enter' });
 assert.ok(!buttonKeyboard.prevented, 'Native button keyboard activation is not doubled');
 assert.equal(S.sort(second, 99, 'asc'), false, 'Invalid columns are rejected');
+
+// Filtering replaces the table, often going through a "no matches" state.
+const slot = doc.body.appendChild(el('div'));
+slot.id = 'tournamentTable';
+slot.className = 'table-wrap';
+function replaceTable(header, values) {
+  slot.textContent = '';
+  const fresh = slot.appendChild(table([header], values.map(v => [v])));
+  observed([{ target: slot, addedNodes: [fresh] }]);
+  return fresh;
+}
+const full = replaceTable('B', ['2', '1', '3']);
+S.sort(full, 0, 'desc');
+slot.textContent = 'Нет игр';
+observed([{ target: slot, addedNodes: [slot.firstChild] }]);
+const filtered = replaceTable('B', ['5', '7', '6']);
+assert.deepEqual(ids(filtered), [1, 2, 0], 'Search retains a user-selected order across replacement tables');
+const activeHeader = filtered.tHead.rows[0].cells[0];
+assert.equal(activeHeader.getAttribute('aria-sort'), 'descending');
+assert.match(activeHeader.children[0].getAttribute('aria-label'), /Вернуть исходный порядок/);
+doc.dispatch('click', activeHeader.children[0]);
+assert.deepEqual(ids(filtered), [0, 1, 2], 'Reset restores the current search results, not the pre-filter rows');
+assert.deepEqual(ids(replaceTable('B', ['2', '4'])), [0, 1], 'A reset also clears the slot preference');
+S.sort(slot.firstChild, 0, 'desc');
+assert.deepEqual(ids(replaceTable('Вопросов', ['2', '4'])), [0, 1], 'Unrelated columns do not inherit an order');
+
+const changing = table(['B'], [['2'], ['1']]);
+changing.tHead.rows[0].cells[0].setAttribute('title', 'По нижней границе');
+const body = changing.tBodies[0];
+body.isConnected = true;
+let reads = 0;
+const target = body.rows[0].cells[0];
+const getAttribute = target.getAttribute.bind(target);
+target.getAttribute = key => { if (key === 'data-sort-value') reads++; return getAttribute(key); };
+S.refresh(changing);
+assert.equal(reads, 0, 'No sort keys are parsed before choosing a column');
+assert.match(changing.tHead.rows[0].cells[0].children[0].title, /По нижней границе/);
+S.sort(changing, 0, 'asc');
+const afterSort = reads;
+observed([{ target: body, addedNodes: body.rows }]);
+assert.equal(reads, afterSort, 'The observer does not repeat a completed sort');
+target.setAttribute('data-sort-value', '0');
+observed([{ target, type: 'attributes', attributeName: 'data-sort-value' }]);
+assert.deepEqual(ids(changing), [0, 1], 'Updated sort values take effect immediately');
+const concurrent = body.appendChild(el('tr')); concurrent.id = 2;
+concurrent.appendChild(el('td', '-1'));
+observed([{ target: body, addedNodes: [concurrent] }]);
+assert.deepEqual(ids(changing), [2, 0, 1], 'New rows in the same mutation batch are still sorted');
 delete global.MutationObserver;
 console.log(`table sorting: ${fixtures.length} parsing cases; three-click cycle, stable ties, missing values, dates, percentages, dynamic tables, keyboard and row identity passed`);
