@@ -90,20 +90,24 @@
     if (isVisible() && !resultSession) { updateClock(now); if (events.includes('signal60')) announce('Минута истекла. Десять секунд на сдачу ответа.'); }
   }
   function announce(text) { const node = mount && mount.querySelector('#trainingLive'); if (node) node.textContent = text; }
+  function sharedBank(data, topics) {
+    if (!initialized) sound = load('samurai-training-sound-v1', true) !== false;
+    // Archive and tag snapshots are replaced on refresh. Keep only the
+    // current one, so switching views does not copy thousands of questions.
+    const questions = Array.isArray(data) ? data : data.questions;
+    const sources = [questions, questions?.length, data.packages, data.meta?.updatedAt, topics.training, topics.taxonomy, topics.classifierVersion];
+    if (!bank || sources.some((value, i) => value !== bank.sources[i])) {
+      bank = { ...C.prepareBank(data, topics), sources };
+    }
+    return bank;
+  }
   function render(ctx) {
     context = ctx || {}; active = context.active !== false; mount = root.document && root.document.querySelector('#trainingRoot');
     if (!mount) return;
     if (!C) { mount.innerHTML = '<div class="notice">Не удалось загрузить модуль тренировки.</div>'; return; }
     initialize();
     const data = context.data || root.SAMURAI_TRAINING_DATA || root.SAMURAI_TRAINING || {};
-    // Archive and tag snapshots are replaced on refresh. Keep only the
-    // current one, so switching views does not copy thousands of questions.
-    const topics = topicData();
-    const questions = Array.isArray(data) ? data : data.questions;
-    const sources = [questions, questions?.length, data.packages, data.meta?.updatedAt, topics.training, topics.taxonomy, topics.classifierVersion];
-    if (!bank || sources.some((value, i) => value !== bank.sources[i])) {
-      bank = { ...C.prepareBank(data, topics), sources };
-    }
+    sharedBank(data, topicData());
     if (mistakesConfig && mistakesBank !== data && Array.isArray(data.questions)) {
       const getIds = root.SamuraiFocusCore?.mistakesCategoryQuestionIds;
       if (getIds) {
@@ -376,6 +380,7 @@
       <li><b>10 сек</b> Сдача ответа</li>
     </ol>
     <article class="panel training-config">
+      <button type="button" class="text-button" data-view="squad">Одна подборка на всех · Шесть самураев ↗</button>
       <div class="panel-head"><h3>Параметры тренировки</h3><span class="pill">Вопросов: ${num(pool.length)} · Пакетов: ${num(packages)}</span></div>
       ${!pool.length ? `<div class="notice training-unavailable"><strong>Вопросы пока не загружены</strong><p>В локальном каталоге пока нет опубликованных вопросов GotQuestions. Обновите данные кнопкой вверху страницы. ${e(meta.statusMessage || meta.message || '')}</p><p>Тренировку можно начать после загрузки реальных вопросов. ${safeUrl(meta.source) ? `<a href="${e(meta.source)}" target="_blank" rel="noopener">Открыть источник ↗</a>` : '<a href="https://gotquestions.online/" target="_blank" rel="noopener">Открыть GotQuestions ↗</a>'}</p></div>` : ''}
       <div class="training-presets">${registrationMarkup()}${focusPresetMarkup()}</div>
@@ -417,7 +422,7 @@
     mount.querySelector('#trainingCount').value = String(config.count);
     mount.querySelector('#trainingFormat').value = config.format;
     for (const id of ['trainingAuthor', 'trainingFormat', 'trainingDifficulty', 'trainingTolerance', 'trainingCount', 'trainingExcludeSeen', 'trainingAnyDifficulty']) mount.querySelector(`#${id}`).onchange = updateAvailability;
-    mount.querySelector('#trainingSound').onchange = event => { sound = event.target.checked; save('samurai-training-sound-v1', sound); if (sound) unlockAudio(); };
+    mount.querySelector('#trainingSound').onchange = event => { root.SamuraiTrainingView.setSound(event.target.checked); };
     mount.querySelector('#trainingSoundTest').onclick = () => { unlockAudio(); root.setTimeout(() => beep(false), 100); };
     mount.querySelector('#trainingStart').onclick = start;
     bindHistory(); updateAvailability();
@@ -501,7 +506,7 @@
       mount.querySelector('#trainingSkip').disabled = session.paused;
     } else mount.querySelector('#trainingNext').onclick = () => { C.next(session, Date.now()); restored = false; persist(); if (session.status === 'complete') remember(); draw(); };
     mount.querySelector('#trainingFinish').onclick = () => { C.advance(session, Date.now()); C.finish(session, Date.now()); remember(); draw(); };
-    mount.querySelector('#trainingSound').onchange = event => { sound = event.target.checked; save('samurai-training-sound-v1', sound); if (sound) unlockAudio(); };
+    mount.querySelector('#trainingSound').onchange = event => { root.SamuraiTrainingView.setSound(event.target.checked); };
     mount.querySelector('#trainingClockNote').innerHTML = reading ? 'Прочитайте текст и изучите раздатки.<br>Начните отсчёт, когда будете готовы.' : 'Один сигнал — 50 секунд.<br>Два — минута, сдайте ответ за 10 секунд.';
     updateClock();
   }
@@ -600,5 +605,8 @@
     const payload = { exportedAt: new Date().toISOString(), description: 'Самооценка тренировки. trueDL — сложность пакета; это не официальный перфоманс B.', session: result, summary };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' }), url = URL.createObjectURL(blob), a = root.document.createElement('a'); a.href = url; a.download = `samurai-training-${new Date(result.createdAt).toISOString().slice(0, 10)}.json`; a.click(); root.setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
-  root.SamuraiTrainingView = { render, prepareFocus, prepareTopic, setRegistrationData(data) { root.SAMURAI_REGISTRATION_TRAINING = data || {}; if (context) context.registrationData = data || {}; if (mount && !session && !resultSession && !mistakesConfig && isVisible()) draw(); }, setActive(value) { active = Boolean(value); }, hide() { /* Wall-clock deadlines deliberately continue while another view is open. */ } };
+  root.SamuraiTrainingView = { render, sharedBank, mediaMarkup, unlockAudio, beep,
+    get soundEnabled() { return sound; },
+    setSound(value) { sound = Boolean(value); save('samurai-training-sound-v1', sound); if (sound) unlockAudio(); },
+    prepareFocus, prepareTopic, setRegistrationData(data) { root.SAMURAI_REGISTRATION_TRAINING = data || {}; if (context) context.registrationData = data || {}; if (mount && !session && !resultSession && !mistakesConfig && isVisible()) draw(); }, setActive(value) { active = Boolean(value); }, hide() { /* Wall-clock deadlines deliberately continue while another view is open. */ } };
 })(typeof window !== 'undefined' ? window : globalThis);

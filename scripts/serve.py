@@ -21,7 +21,7 @@ from fetch_gotquestions import build as build_bridge
 from fetch_played_questions import build as build_played, publish as publish_played
 from fetch_registration_authors import refresh as build_presets
 from build_standalone import main as build_standalone
-from update_dashboard import UpdateError, run_update, STEPS, TOPIC_GENERATED, _stage, _publish, validate_snapshot
+from update_dashboard import UpdateError, run_update, STEPS, DERIVED_GENERATED, _stage, _publish, validate_snapshot
 
 ROOT = Path(__file__).resolve().parents[1]
 REFRESH_SECONDS = 15 * 60
@@ -64,7 +64,7 @@ def refresh_catalog_snapshot(root=ROOT, *, bundle=None):
         _publish(root, stage, files=["data/catalog.json", "catalog-data.js", "data/gotquestions.json",
                                     "data/played-questions.json", "played-questions-data.js",
                                     "data/registration-training.json", "registration-training.js",
-                                    "samurai-dashboard.html"] + [name for name in TOPIC_GENERATED if (stage / name).is_file()])
+                                    "samurai-dashboard.html", *DERIVED_GENERATED])
         return {**fresh, "_registrationTraining": presets}
     finally:
         shutil.rmtree(stage, ignore_errors=True)

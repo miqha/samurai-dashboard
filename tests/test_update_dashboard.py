@@ -88,6 +88,8 @@ def write_derived(root):
     # Thematic metadata is part of the same transactional snapshot.
     from build_topic_tags import build, publish
     publish(root, build(root))
+    from protocol_snapshot import ensure_protocols
+    ensure_protocols(root)
 
 
 def edit_history(root, mutate):

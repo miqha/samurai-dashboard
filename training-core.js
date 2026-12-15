@@ -199,6 +199,10 @@
   }
   function createSession(pool, config, now, random) {
     const chosen = shuffle(pool, random).slice(0, Math.max(1, Math.min(100, Number(config.count) || 10)));
+    return orderedSession(chosen, config, now, random);
+  }
+  // Invitations carry an explicit order, independent of each browser's RNG.
+  function orderedSession(chosen, config, now, random) {
     if (!chosen.length) return null;
     return { version: 1, id: `training-${now}-${Math.floor((random || Math.random)() * 1e8)}`, createdAt: now, completedAt: null, config: { ...config }, index: 0, status: 'reading', paused: false, questions: chosen.map(q => ({ ...q, authors: q.authors.map(a => ({ ...a })), package: { ...q.package } })), attempts: chosen.map(() => ({ answer: '', status: 'unplayed', grade: null, gradeSource: null, elapsed: null })), clock: null };
   }
@@ -298,7 +302,7 @@
   }
   return {
     normalizeAnswer, literalMatch, questions, authorSortKey, compareAuthors, authors, withTopics, prepareBank,
-    matchesTopic, candidates, registrations, registrationAvailable, registrationConfig, shuffle, createSession,
+    matchesTopic, candidates, registrations, registrationAvailable, registrationConfig, shuffle, createSession, orderedSession,
     startTimer, current, elapsed, phase, remaining, lock, advance, pause, resume, next, finish, grade,
     summary, progress, validSession
   };

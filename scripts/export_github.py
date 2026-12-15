@@ -18,7 +18,7 @@ MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 
 def export_github(root=ROOT, destination=None):
     from restore_bootstrap import allowed_path
-    from update_dashboard import GENERATED, validate_snapshot
+    from update_dashboard import GENERATED, PROTOCOL_FILE, validate_snapshot
 
     root = Path(root).resolve()
     destination = Path(destination or root.parent / "samurai-dashboard-github").resolve()
@@ -30,7 +30,9 @@ def export_github(root=ROOT, destination=None):
     history = json.loads((root / "data/dashboard.json").read_text(encoding="utf-8"))
     validate_snapshot(root, history, history["cutoff"])
     generated = set(GENERATED) - {"samurai-dashboard.html"}
-    seed = {name: root / name for name in generated}
+    # Protocols are a projection of data/raw/*-results.json, already included
+    # in the seed. The portable builder restores them before validation.
+    seed = {name: root / name for name in generated if name != PROTOCOL_FILE}
     for path in (root / "data").rglob("*"):
         name = path.relative_to(root).as_posix()
         if path.is_file() and allowed_path(name, generated):

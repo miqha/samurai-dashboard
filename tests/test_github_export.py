@@ -34,8 +34,11 @@ class GithubExportTests(unittest.TestCase):
     def test_upload_contains_workflow_and_no_large_or_runtime_files(self):
         self.assertTrue((self.exported / ".github/workflows/pages.yml").is_file())
         self.assertTrue((self.exported / ".gitignore").is_file())
-        for name in (".updates", ".checks", "data", "samurai-dashboard.html", "training-data.js"):
+        for name in (".updates", ".checks", "data", "samurai-dashboard.html", "training-data.js", "protocols-data.js"):
             self.assertFalse((self.exported / name).exists(), name)
+        manifest = json.loads((self.exported / "bootstrap/manifest.json").read_text())
+        self.assertNotIn("protocols-data.js", manifest["files"])
+        self.assertTrue((self.exported / "scripts/protocol_snapshot.py").is_file())
         self.assertTrue(all(p.stat().st_size < 25 * 1024 * 1024 for p in self.exported.rglob("*") if p.is_file()))
 
     def test_offline_roundtrip_and_idempotency(self):

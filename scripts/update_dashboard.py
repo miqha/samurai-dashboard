@@ -23,6 +23,7 @@ import threading
 import time
 import uuid
 from dashboard_time import MOSCOW
+from protocol_snapshot import FILENAME as PROTOCOL_FILE, protocol_script
 from refresh_policy import RefreshPolicy
 
 
@@ -43,8 +44,8 @@ STEPS = (
 SCRIPT_DEPENDENCIES = ("dashboard_time.py", "rating_http.py", "refresh_http.py", "refresh_policy.py",
                        "fetch_training_year.py", "gotquestions_public.py", "question_types.py",
                        "training_year_catalog.py", "played_packet_links.py", "topic_tags.py",
-                       "build_topic_tags.py", "topic_snapshot.py")
-TOPIC_GENERATED = ("topic-tags-data.js", "data/topic-tags.json")
+                       "build_topic_tags.py", "topic_snapshot.py", "protocol_snapshot.py")
+DERIVED_GENERATED = ("topic-tags-data.js", "data/topic-tags.json", PROTOCOL_FILE)
 GENERATED = (
     "data.js", "team-difficulty.js", "team-intersections.js", "catalog-data.js",
     "samurai-dashboard.html", "data/dashboard.json", "data/team-difficulty.json",
@@ -54,7 +55,7 @@ GENERATED = (
     "data/gotquestions-source-status.json", "played-questions-data.js", "data/played-questions.json",
     "data/played-questions-catalog.json",
     "registration-training.js", "data/registration-training.json",
-) + TOPIC_GENERATED
+) + DERIVED_GENERATED
 
 
 class UpdateError(RuntimeError):
@@ -529,6 +530,8 @@ def validate_snapshot(stage, previous, cutoff):
                 _require(_time(package.get("sourceCheckedAt")) >= started,
                          "В годовой базе остались непроверенные пакеты прежнего обновления.")
     validate_derived(stage, history, catalog, training, included)
+    _require((stage / PROTOCOL_FILE).read_bytes() == protocol_script(stage, history),
+             "Протоколы соперников не соответствуют текущим результатам.")
     if (stage / "data/topic-tags.json").exists() or ((stage / "index.html").is_file()
             and 'topic-tags-data.js' in (stage / "index.html").read_text(encoding="utf-8")):
         from topic_snapshot import validate_topics

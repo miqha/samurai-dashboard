@@ -47,6 +47,9 @@
   const names = {
     overview: ['Обзор команды', 'КОМАНДА В ЦИФРАХ', 'Статистика команды'],
     tournaments: ['Турниры', 'КОМАНДА', 'История выступлений'],
+    rivals: ['Соперники', 'КОМАНДА', 'Личные встречи'],
+    race: ['Ход турнира', 'КОМАНДА', 'Ход турнира'],
+    squad: ['Шесть самураев', 'ПРАКТИКА', 'Шесть самураев'],
     questions: ['Вопросы', 'КОМАНДА', 'Анализ вопросов'],
     players: ['Игроки', 'КОМАНДА', 'Статистика игроков'],
     roster: ['Размер состава', 'КОМАНДА', 'Размер состава и результат'],
@@ -115,22 +118,61 @@
       button.setAttribute('aria-current', active ? 'page' : 'false');
     });
   }
-  function go(view, target){
+  let fragment = location.hash.slice(1);
+  function routeOf(value) {
+    return value.startsWith('squad/') ? 'squad' : value.startsWith('race/') ? 'race' : value;
+  }
+  function replaceFragment(route) {
+    fragment = route;
+    try { window.history.replaceState(null,'','#'+route); }
+    catch { location.hash = route; }
+  }
+  // A tournament opened from the annual review or a personal profile can be
+  // outside the global selection. Keep the compatible filters on this jump.
+  function alignRaceFilters(route) {
+    if (!route.startsWith('race/')) return;
+    const id = route.split('/')[1];
+    const game = all.find(t => String(t.id) === id);
+    if (!game) return;
+    for (const [key,field] of [['year','filterYear'],['type','filterType'],['player','filterPlayer']]) {
+      if (state[key] !== 'all' && !A.filter([game],{[key]:state[key]}).length) {
+        state[key] = $('#'+field).value = 'all';
+        if (key === 'year') $('#playersYear').value = 'all';
+      }
+    }
+  }
+  function openRace(tournamentId, rivalId) {
+    if ($('#tournamentDialog').open) $('#tournamentDialog').close();
+    const parts = ['race', tournamentId];
+    if (rivalId != null) parts.push(rivalId);
+    go('race', null, parts.join('/'));
+  }
+  function go(view, target, route){
     if(!Object.hasOwn(names,view))view='overview';
     state.view=view;
     scrollTarget=target||null;
-    location.hash=view;
+    fragment = route || view;
+    alignRaceFilters(fragment);
+    location.hash=fragment;
     if(!scrollTarget)window.scrollTo({top:0,behavior:'instant'});
     render();
   }
   function render(){
     const sequence = ++renderSequence;
     window.SamuraiPlanner?.hide();
+    window.SamuraiRace?.hide?.();
+    window.SamuraiRivals?.hide?.();
+    if (state.view !== 'squad') window.SamuraiSquad?.hide?.();
     if(state.view!=='year-review')window.SamuraiYearReviewView?.hide();
     window.SamuraiTrainingView?.setActive(state.view==='training');
     const personal=state.view==='personal';
     const yearReview=state.view==='year-review';
     selected=personal&&!state.personalPlayer?[]:A.filter(D.tournaments,{year:state.year,type:state.type,player:personal?state.personalPlayer:state.player});
+    // A manual filter change can move playback to another game. Do not leave
+    // a link to the previous one in the address bar.
+    if (state.view === 'race' && fragment.startsWith('race/') && !selected.some(t=>String(t.id) === fragment.split('/')[1])) {
+      replaceFragment(selected.length ? 'race/'+selected[selected.length-1].id : 'race');
+    }
     summary=A.summarize(selected);
     charts.clear();
     const [crumb,eyebrow,title]=names[state.view];$('#breadcrumb').textContent=crumb;$('#sectionEyebrow').textContent=eyebrow;$('#pageTitle').innerHTML=`${e(title)}<span class="red">.</span>`;
@@ -142,7 +184,8 @@
     $('#yearReviewBanner').hidden=state.view!=='overview';
     $('#filterCount').textContent=personal&&!state.personalPlayer?'Выберите игрока':plural(selected.length,'турнир','турнира','турниров');
     $('#periodLabel').textContent=selected.length?`${date(summary.firstDate)} — ${date(summary.lastDate)}`:personal&&!state.personalPlayer?'Выберите своё имя':'Нет выступлений';
-    const special=yearReview||state.view==='method'||state.view==='play'||state.view==='training',allowEmpty=special||personal||state.view==='focus';
+    const practice = state.view === 'training' || state.view === 'squad';
+    const special=yearReview||state.view==='method'||state.view==='play'||practice,allowEmpty=special||personal||state.view==='focus';
     $('#emptyState').hidden=selected.length>0||allowEmpty;$('#views').hidden=!selected.length&&!allowEmpty;$('.filters').hidden=special;
     $('#globalPlayerFilter').hidden=personal;
     $('#globalYearFilter').hidden=personal||state.view==='players';
@@ -155,7 +198,8 @@
     if(state.view === 'method') $('#periodLabel').textContent = 'Данные от ' + date(D.fetchedAt);
     $('#resetFilters').disabled = state.year === 'all' && state.type === 'all' && (personal || state.player === 'all');
     $('#exportCsv').title = state.view === 'play' ? 'Скачать список турниров в CSV' : 'Скачать турниры выбранного среза в CSV';
-    $('#exportCsv').disabled=yearReview||state.view==='training'||(personal&&!state.personalPlayer);
+    const noCsv = yearReview || practice || (personal && !state.personalPlayer);
+    $('#exportCsv').disabled = noCsv;
     if(!selected.length&&!allowEmpty)return;
     const failed = error => {
       if (sequence !== renderSequence) return;
@@ -167,7 +211,22 @@
       status.innerHTML = '<p>Не удалось открыть раздел. Проверьте соединение или откройте полную папку дашборда.</p><button type="button" class="button" data-retry-view>Повторить загрузку</button>';
     };
     const draw = () => {
-      ({focus:renderFocus,play:()=>window.SamuraiPlanner?.render(),overview:renderOverview,tournaments:renderTournaments,questions:renderQuestions,players:renderPlayers,personal:renderPersonal,training:renderTraining,roster:renderRoster,authors:renderAuthors,'year-review':()=>window.SamuraiYearReviewView?.render(),method:renderMethod}[state.view])();
+      const protocolContext = {selected, protocols: window.SAMURAI_PROTOCOLS, topics: window.SAMURAI_TOPICS,
+        chart, base, colors, openTournament, go, openRace};
+      const [, tournamentId, rivalId] = fragment.split('/');
+      const viewsByName = {
+        focus: renderFocus, play: () => window.SamuraiPlanner?.render(), overview: renderOverview,
+        tournaments: renderTournaments, questions: renderQuestions, players: renderPlayers,
+        personal: renderPersonal, training: renderTraining, roster: renderRoster, authors: renderAuthors,
+        'year-review': () => window.SamuraiYearReviewView?.render(), method: renderMethod,
+        rivals: () => window.SamuraiRivals.render(protocolContext),
+        race: () => window.SamuraiRace.render({...protocolContext, tournamentId, rivalId}),
+        squad: () => {
+          $('#periodLabel').textContent = 'Командная тренировка';
+          window.SamuraiSquad.render({all, invite: fragment.slice('squad/'.length), clearInvite: () => replaceFragment('squad')});
+        }
+      };
+      viewsByName[state.view]();
       window.SamuraiPlanner?.checkWhenNeeded?.();
       if(scrollTarget){
         const anchor=document.getElementById(scrollTarget);
@@ -186,13 +245,13 @@
     views.hidden = true;
     $('#exportCsv').disabled = true;
     status.hidden = false;
-    status.textContent = state.view === 'training' || state.view === 'focus'
+    status.textContent = practice || state.view === 'focus'
       ? 'Загружаем базу вопросов…' : 'Загружаем данные раздела…';
     loading.then(() => {
       if (sequence !== renderSequence) return;
       status.hidden = true;
       views.hidden = false;
-      $('#exportCsv').disabled = yearReview || state.view === 'training';
+      $('#exportCsv').disabled = noCsv;
       draw();
     }).catch(failed);
   }
@@ -444,6 +503,10 @@
     <p>Нормирование и сила поля со временем меняются, поэтому межсезонные сравнения остаются описательными.</p>
     <p>Средний B — обычное среднее по турнирам с известным B; длинный пакет не получает больший вес. Медиана показывает середину этой же выборки. Нулевой B — известный результат.</p>
     <p>Рассчитанный B при inRating=false тоже учитывается: флаг означает отсутствие зачисления бонуса, а не отсутствие результата. Пропуски исключены из среднего, медианы и интервалов; их число видно рядом с метриками. На текущем снимке B известен для ${num(s.performanceGames)} из ${num(s.games)} выступлений.</p>
+    <h4>Соперники и ход турнира</h4>
+    <p>Личные встречи считаем по числу взятых вопросов в общих турнирах. Для сравнения по темам нужны известные ответы обеих команд и метки вопроса. В повторе показываем все места при равенстве очков, без дополнительных показателей. Пропуски восстанавливаем, только если итоговый счёт допускает единственный вариант. В сценариях с дополнительными взятиями результаты соперников фиксированы, B не пересчитывается.</p>
+    <h4>Шесть самураев</h4>
+    <p>Каждый играет одну и ту же подборку отдельно и проверяет свои ответы. Потенциал — число вопросов, где хотя бы один участник дал верную версию. Прирост пары считаем относительно лучшего из двух личных результатов. Уверенность сравниваем с долей зачётов лишь у ответов с отметкой. Выводы относятся к этой подборке и загруженным участникам.</p>
     <h4>Размер состава и 95% доверительные интервалы</h4>
     <p>Группируем игры по числу разных участников в опубликованном составе за весь турнир. По <a href="https://rating.chgk.gg/rules/" target="_blank" rel="noopener">правилам ЧГК</a> за столом одновременно играют не более шести человек, но состав за турнир может включать замены.</p>
     <p>Поэтому семь участников — отдельная группа, а не игра всемером. Пустой или неполный состав исключается из групп; отсутствие состава не означает игру в одиночку.</p>
@@ -517,7 +580,7 @@
       offset += length;
       return `<div class="question-round"><span class="round-label">ТУР ${i+1}</span>${cells}</div>`;
     }).join('');
-    $('#dialogContent').innerHTML=`<h3 id="dialogTitle" class="dialog-title">${e(t.name)}</h3><div class="dialog-meta"><span>${date(t.date)} — ${date(t.dateEnd)}</span><span>${e(t.typeName)}</span><span>#${t.id}</span>${t.fieldSize<20?'<span class="red">Малое поле: осторожно со сравнением</span>':''}</div><div class="dialog-kpis">${[['Взято',`${num(t.score)} / ${num(s.totalQuestions)}`],['Место',`${num(t.position,1)} / ${num(t.fieldSize)}`],['Перфоманс B',num(perf(t))],['trueDL',num(difficultyOf(t).trueDL,2)]].map(([l,v])=>`<div><span>${l}</span><b>${v}</b></div>`).join('')}</div><div class="dialog-section"><h4>Каждый вопрос</h4><div class="dialog-tip">Зелёный — взяли, красный — пропустили, серый — снят или нет данных.</div>${rounds}<div id="dialogQuestion" role="status">Нажмите на номер вопроса, чтобы увидеть темы и результат поля.</div></div><div class="dialog-section"><h4>Заявленный состав</h4><div class="roster-chips">${(t.players||[]).map(p=>`<button class="roster-chip" data-player="${p.id}">${e(p.name)} ↗</button>`).join('')||'Нет данных'}</div></div><div class="dialog-section"><h4>Редакторы пакета</h4><div class="roster-chips">${(t.editors||[]).map(p=>`<span class="roster-chip">${e(p.name)}</span>`).join('')||'Нет данных'}</div></div><div class="dialog-section"><h4>Распределение результатов поля</h4><div class="dialog-chart" id="distributionChart" role="img" aria-label="Число команд по результату"></div></div><a class="dialog-source" href="${e(t.url||`https://rating.chgk.info/tournament/${t.id}`)}" target="_blank" rel="noopener">Карточка турнира и полный протокол ↗</a>`;
+    $('#dialogContent').innerHTML=`<h3 id="dialogTitle" class="dialog-title">${e(t.name)}</h3><div class="dialog-meta"><span>${date(t.date)} — ${date(t.dateEnd)}</span><span>${e(t.typeName)}</span><span>#${t.id}</span>${t.fieldSize<20?'<span class="red">Малое поле: осторожно со сравнением</span>':''}</div><div class="dialog-kpis">${[['Взято',`${num(t.score)} / ${num(s.totalQuestions)}`],['Место',`${num(t.position,1)} / ${num(t.fieldSize)}`],['Перфоманс B',num(perf(t))],['trueDL',num(difficultyOf(t).trueDL,2)]].map(([l,v])=>`<div><span>${l}</span><b>${v}</b></div>`).join('')}</div><button type="button" class="text-button" data-open-race="${e(t.id)}">Ход турнира и цена вопроса ↗</button><div class="dialog-section"><h4>Каждый вопрос</h4><div class="dialog-tip">Зелёный — взяли, красный — пропустили, серый — снят или нет данных.</div>${rounds}<div id="dialogQuestion" role="status">Нажмите на номер вопроса, чтобы увидеть темы и результат поля.</div></div><div class="dialog-section"><h4>Заявленный состав</h4><div class="roster-chips">${(t.players||[]).map(p=>`<button class="roster-chip" data-player="${p.id}">${e(p.name)} ↗</button>`).join('')||'Нет данных'}</div></div><div class="dialog-section"><h4>Редакторы пакета</h4><div class="roster-chips">${(t.editors||[]).map(p=>`<span class="roster-chip">${e(p.name)}</span>`).join('')||'Нет данных'}</div></div><div class="dialog-section"><h4>Распределение результатов поля</h4><div class="dialog-chart" id="distributionChart" role="img" aria-label="Число команд по результату"></div></div><a class="dialog-source" href="${e(t.url||`https://rating.chgk.info/tournament/${t.id}`)}" target="_blank" rel="noopener">Карточка турнира и полный протокол ↗</a>`;
     const cells = [...document.querySelectorAll('#dialogContent [data-topic-position]')];
     const details = $('#dialogQuestion');
     let current;
@@ -572,6 +635,8 @@
   };
   document.addEventListener('click',ev=>{
     const retry=ev.target.closest('[data-retry-view]');if(retry){render();return;}
+    const race = ev.target.closest('[data-open-race]');
+    if (race) { openRace(race.dataset.openRace); return; }
     const jump = ev.target.closest('[data-jump]');
     if (jump) {
       const target = document.getElementById(jump.dataset.jump);
@@ -590,7 +655,7 @@
       return;
     }
     const t=ev.target.closest('[data-tournament]');if(t){openTournament(t.dataset.tournament,t.dataset.questionNumber);return;}
-    const p=ev.target.closest('[data-player]');if(p){if($('#tournamentDialog').open)$('#tournamentDialog').close();if(state.view!=='players'){state.view='players';location.hash='players';}choosePlayer(p.dataset.player);}
+    const p=ev.target.closest('[data-player]');if(p){if($('#tournamentDialog').open)$('#tournamentDialog').close();if(state.view!=='players'){state.view='players';fragment='players';location.hash='players';}choosePlayer(p.dataset.player);}
   });
   document.addEventListener('keydown',ev=>{if((ev.key==='Enter'||ev.key===' ')&&ev.target.matches('tr[data-tournament],tr[data-player]')){ev.preventDefault();ev.target.click();}});
   [['filterYear','year'],['filterType','type'],['filterPlayer','player']].forEach(([id,key])=>$('#'+id).addEventListener('change',ev=>{if(key==='year'){chooseYear(ev.target.value);return;}state[key]=ev.target.value;render();}));
@@ -615,7 +680,17 @@
   $('#rosterShowGames').onclick=()=>{state.rosterPoints=!state.rosterPoints;renderRoster();};
   for(const kind of ['rare','miss'])$('#'+kind+'MinTeams').onchange=ev=>{const value=Number(ev.target.value);state[kind+'MinTeams']=[0,10,30].includes(value)?value:0;renderQuestionLists(undefined,kind);};
   $('#tournamentSearch').oninput=ev=>{state.search=ev.target.value;drawTournamentTable();};$('#exportCsv').onclick=()=>{if(state.view==='play'&&window.SamuraiPlanner)window.SamuraiPlanner.exportCsv();else exportCsv();};$('#closeDialog').onclick=()=>$('#tournamentDialog').close();$('#tournamentDialog').addEventListener('click',ev=>{if(ev.target===$('#tournamentDialog')){const r=ev.target.getBoundingClientRect();if(ev.clientX<r.left||ev.clientX>r.right||ev.clientY<r.top||ev.clientY>r.bottom)ev.target.close();}});
-  window.addEventListener('hashchange',()=>{const view=location.hash.slice(1);if(Object.hasOwn(names,view)&&view!==state.view){scrollTarget=null;state.view=view;render();}});
+  window.addEventListener('hashchange', () => {
+    const next = location.hash.slice(1);
+    const view = routeOf(next);
+    if (!Object.hasOwn(names, view) || (fragment === next && view === state.view)) return;
+    if ($('#tournamentDialog').open) $('#tournamentDialog').close();
+    fragment = next;
+    alignRaceFilters(fragment);
+    scrollTarget = null;
+    state.view = view;
+    render();
+  });
   $('#tournamentDialog').addEventListener('close', () => {
     if ($('#tournamentDialog').open) return;
     dialogChart?.dispose();
@@ -623,7 +698,8 @@
     $('#dialogContent').replaceChildren();
   });
   let resizeTimer;window.addEventListener('resize',()=>{clearTimeout(resizeTimer);resizeTimer=setTimeout(()=>{charts.resize();if(dialogChart)dialogChart.resize();},120);});
-  populate();if(Object.hasOwn(names,location.hash.slice(1)))state.view=location.hash.slice(1);
+  populate();
+  if (Object.hasOwn(names, routeOf(fragment))) state.view = routeOf(fragment);
   window.SAMURAI_APP={state,get selected(){return selected;},get summary(){return summary;},go,openTournament};
   render();
 })();

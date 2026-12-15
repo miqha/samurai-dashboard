@@ -129,6 +129,9 @@ def main(root=ROOT):
     if any(asset.relative == "topic-tags-data.js" for asset in assets):
         from topic_snapshot import ensure_topics
         ensure_topics(root)
+    if any(asset.relative == "protocols-data.js" for asset in assets):
+        from protocol_snapshot import ensure_protocols
+        ensure_protocols(root)
     output = root / "samurai-dashboard.html"
     temporary = output.with_suffix(".html.tmp")
     try:

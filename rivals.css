@@ -1,0 +1,81 @@
+/* Личные встречи: зелёный — перевес Самураев, коралловый — соперника. */
+#rivalsRoot { --rv-positive: #276753; --rv-negative: #aa3926; }
+#rivalsRoot .table-wrap { max-height: 430px; }
+#rivalsRoot .text-button { overflow-wrap: anywhere; text-align: left; }
+#rivalsRoot .rv-win { color: var(--rv-positive); font-weight: 650; }
+#rivalsRoot .rv-loss { color: var(--rv-negative); font-weight: 650; }
+#rivalsRoot select {
+  max-width: 100%; color: var(--ink); background: white; font-size: 13px;
+  min-height: 40px; padding: 8px; border-radius: 8px; border: 1px solid #ccd7d0;
+}
+#rivalsRoot label { color: var(--muted); font-size: 13px; }
+#rivalsRoot .table-wrap .text-button { padding: 3px 1px; }
+#rivalsRoot .table-title { overflow-wrap: anywhere; }
+#rivalsRoot .tiny-note { margin: 0; }
+.rv-line { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 18px; }
+.rv-line .search-box { flex: 1 1 16rem; }
+.rv-line .search-box input { flex: 1 1 auto; min-height: 25px; width: 100%; }
+.rv-shortcuts { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+.rv-shortcuts button {
+  display: inline-flex; gap: 8px; align-items: center; text-align: left; padding: 8px 12px; border-radius: 8px;
+  font-size: 13px; font-weight: 550; color: #355548; background: #edf2ee; overflow-wrap: anywhere;
+}
+.rv-shortcuts button b { font-size: 12px; }
+.rv-shortcuts button:hover { color: var(--rv-positive); background: #dceae2; }
+.rv-shortcuts button[aria-pressed=true] { color: white; background: var(--rv-positive); }
+#rivalDirectory { margin-top: 16px; }
+#rivalsRoot #rivalTeams { max-height: min(390px, 45vh); }
+#rivalDuel, #rivalQuestions { scroll-margin-block: 12px; }
+.rv-score.panel {
+  position: relative; display: grid; align-items: center; gap: 24px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  color: #fff; background: linear-gradient(114deg, #173730, #245448); padding: 25px 28px;
+  border: none;
+}
+.rv-score .eyebrow { color: #d1e6d9; font-size: 11px; }
+.rv-score #rivalTitle { color: #fff; font-size: clamp(24px, 2.8vw, 36px); line-height: 1.15; margin-block: 9px; overflow-wrap: anywhere; }
+.rv-streak { font-size: 13px; line-height: 1.5; color: #d6e8df; }
+.rv-score .rv-totals { display: flex; justify-content: space-between; gap: 7px; font-size: 13px; color: #eefff9; }
+.rv-totals strong { display: block; font-size: 39px; font-weight: 650; line-height: 1.1; color: #9ce5c0; }
+.rv-totals > div:nth-child(2) { text-align: center; }
+.rv-totals > div:nth-child(2) strong { color: #f9db95; }
+.rv-totals > div:last-child { text-align: right; }
+.rv-totals > div:last-child strong { color: #ffac93; }
+.rv-bar { display: flex; overflow: hidden; border-radius: 7px; height: 8px; margin: 12px 0; }
+.rv-bar i { background: #9ce5c0; }
+.rv-bar i:nth-child(2) { background: #f9db95; }
+.rv-bar i:last-child { background: #ffac93; }
+.rv-highlights { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(320px,100%),1fr)); gap: 0 var(--gap); }
+.rv-moment .panel-head { margin: 0; flex-wrap: wrap; }
+.rv-moment b { font-size: 24px; white-space: nowrap; }
+.rv-moment .chart-note { margin: 4px 0 0; }
+.rv-moment .chart-note button { padding: 0; }
+.rv-delta { display: flex; align-items: center; gap: 10px; }
+.rv-scale { width: clamp(65px, 10vw, 144px); display: inline-block; height: 7px; position: relative; border-radius: 6px; background: #ecf0ed; }
+.rv-scale::before { content: ''; position: absolute; left: 50%; width: 1px; background: #7d8f81; top: -3px; bottom: -3px; }
+.rv-scale i { height: 100%; display: block; position: absolute; background: currentColor; border-radius: 6px; }
+.rv-counts { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 8px; margin: 12px 0; }
+.rv-counts button {
+  padding: 12px; background: #f2f4f1; border-radius: 10px; font-size: 13px;
+  border: 1px solid transparent; text-align: left; display: flex; flex-direction: column; justify-content: space-between;
+}
+.rv-counts button:first-child { color: var(--rv-positive); background: #e4f2e9; }
+.rv-counts button:nth-child(2) { color: var(--rv-negative); background: #faeae4; }
+.rv-counts button:hover, .rv-counts button[aria-pressed=true] { border-color: currentColor; }
+.rv-counts button[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor; }
+.rv-counts b { font-size: 23px; font-weight: 600; }
+#rivalQuestionCount { font-size: 13px; color: var(--muted); }
+#rivalQuestions .rv-line { min-height: 35px; }
+.rv-notes { color: var(--muted); font-size: 13px; line-height: 1.65; }
+.rv-notes summary { cursor: pointer; color: var(--green); font-size: 14px; font-weight: 550; }
+.rv-notes p:last-child { margin-bottom: 0; }
+@media (max-width: 740px) {
+  .rv-score.panel { grid-template-columns: minmax(0, 1fr); gap: 15px; padding: 18px; }
+  .rv-totals strong { font-size: 32px; }
+  .rv-counts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rv-counts button { padding: 9px; }
+  .rv-score .rv-totals, .rv-streak { font-size: 12px; }
+  #rivalsRoot select { min-height: 44px; font-size: 16px; }
+  #rivalsRoot .table-title { min-width: 140px; }
+  .rv-shortcuts button { font-size: 12px; }
+}

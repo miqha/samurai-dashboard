@@ -7,6 +7,9 @@
   <title>Самурайская самоизоляция · Додзё статистики</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="planner.css">
+  <link rel="stylesheet" href="rivals.css">
+  <link rel="stylesheet" href="race.css">
+  <link rel="stylesheet" href="squad.css">
   <link rel="stylesheet" href="update-ui.css">
   <link rel="stylesheet" href="roster-ui.css">
   <link rel="stylesheet" href="personal-ui.css">
@@ -40,6 +43,9 @@
     <symbol id="i-median" viewBox="0 0 24 24"><path d="M3 12h18 M6 7V4h12v3 M6 17v3h12v-3"/></symbol>
     <symbol id="i-check" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9q3 0 5 1 M8 11l4 4 9-10"/></symbol>
     <symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18 M3 12h18 M3 18h18"/></symbol>
+    <symbol id="i-rivals" viewBox="0 0 24 24"><path d="M3 6h12l-3-3m3 3-3 3M21 18H9l3 3m-3-3 3-3"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/></symbol>
+    <symbol id="i-race" viewBox="0 0 24 24"><path d="M3 3v18h18M6 15l4-5 4 2 6-8M15 4h5v5"/></symbol>
+    <symbol id="i-squad" viewBox="0 0 24 24"><path d="M12 2l9 5v10l-9 5-9-5V7z M12 2v5M3 7l4 2M21 7l-4 2M3 17l4-2M21 17l-4-2M12 22v-5"/><circle cx="12" cy="12" r="3"/></symbol>
   </svg>
   <a class="skip" href="#main">Перейти к содержимому</a>
   <aside class="sidebar">
@@ -51,6 +57,8 @@
         <span class="nav-group">Команда</span>
         <button type="button" data-view="overview" class="active"><svg class="icon" aria-hidden="true"><use href="#i-overview"></use></svg> Обзор</button>
         <button type="button" data-view="tournaments"><svg class="icon" aria-hidden="true"><use href="#i-tournaments"></use></svg> Турниры</button>
+        <button type="button" data-view="race"><svg class="icon" aria-hidden="true"><use href="#i-race"></use></svg> Ход турнира</button>
+        <button type="button" data-view="rivals"><svg class="icon" aria-hidden="true"><use href="#i-rivals"></use></svg> Соперники</button>
         <button type="button" data-view="questions"><svg class="icon" aria-hidden="true"><use href="#i-questions"></use></svg> Вопросы</button>
         <button type="button" data-view="players"><svg class="icon" aria-hidden="true"><use href="#i-players"></use></svg> Игроки</button>
         <button type="button" data-view="roster"><svg class="icon" aria-hidden="true"><use href="#i-roster"></use></svg> Размер состава</button>
@@ -58,6 +66,7 @@
         <span class="nav-group">Практика</span>
         <button type="button" data-view="focus"><svg class="icon" aria-hidden="true"><use href="#i-focus"></use></svg> Фокус команды</button>
         <button type="button" data-view="training"><svg class="icon" aria-hidden="true"><use href="#i-training"></use></svg> Тренировки</button>
+        <button type="button" data-view="squad"><svg class="icon" aria-hidden="true"><use href="#i-squad"></use></svg> Шесть самураев</button>
         <button type="button" data-view="play"><svg class="icon" aria-hidden="true"><use href="#i-play"></use></svg> Что сыграть</button>
         <span class="nav-group">Ещё</span>
         <button type="button" data-view="personal"><svg class="icon" aria-hidden="true"><use href="#i-personal"></use></svg> Моя статистика</button>
@@ -147,6 +156,9 @@
             </article>
           </div>
         </section>
+        <section class="view" data-section="race"><div id="raceRoot" data-view-content></div></section>
+        <section class="view" data-section="rivals"><div id="rivalsRoot" data-view-content></div></section>
+        <section class="view" data-section="squad"><div id="squadRoot" data-view-content></div></section>
         <section class="view" data-section="focus"><div id="focusRoot" data-view-content></div></section>
         <section class="view" data-section="play">
           <div class="planner-status"><div id="plannerFreshness" aria-live="polite">Проверяю каталог…</div><div class="planner-actions"><button class="text-button" id="plannerRefresh">↻ Обновить каталог</button><a class="text-button" href="https://rating.chgk.info/tournaments" target="_blank" rel="noopener">Каталог источника ↗</a></div></div>
@@ -223,21 +235,22 @@
   <script src="data.js"></script>
   <script src="analytics.js"></script>
   <script type="application/json" data-view-src="catalog-data.js" data-view-global="SAMURAI_CATALOG" data-views="play"></script>
+  <script type="application/json" data-view-src="protocols-data.js" data-view-global="SAMURAI_PROTOCOLS" data-views="rivals race"></script>
   <script src="team-difficulty.js"></script>
   <script src="team-intersections.js"></script>
   <script src="recommendations-core.js"></script>
   <script src="roster-stats.js"></script>
   <script src="personal-stats.js"></script>
   <script src="personal-ui.js"></script>
-  <script type="application/json" data-view-src="training-data.js" data-view-global="SAMURAI_TRAINING_DATA" data-views="focus training"></script>
-  <script type="application/json" data-view-src="topic-tags-data.js" data-view-global="SAMURAI_TOPICS" data-views="questions training tournament-detail year-review"></script>
+  <script type="application/json" data-view-src="training-data.js" data-view-global="SAMURAI_TRAINING_DATA" data-views="focus training squad"></script>
+  <script type="application/json" data-view-src="topic-tags-data.js" data-view-global="SAMURAI_TOPICS" data-views="questions training tournament-detail year-review rivals squad"></script>
   <script type="application/json" data-view-src="year-review-role-art.js" data-view-global="SAMURAI_ROLE_ART" data-views="year-review"></script>
   <script src="topic-stats.js"></script>
   <script type="application/json" data-view-src="registration-training.js" data-view-global="SAMURAI_REGISTRATION_TRAINING" data-views="training"></script>
   <script src="training-core.js"></script>
   <script src="training.js"></script>
   <script src="table-sort.js"></script>
-  <script type="application/json" data-view-src="played-questions-data.js" data-view-global="SAMURAI_PLAYED_QUESTIONS" data-views="questions focus training"></script>
+  <script type="application/json" data-view-src="played-questions-data.js" data-view-global="SAMURAI_PLAYED_QUESTIONS" data-views="questions focus training squad"></script>
   <script src="question-types.js"></script>
   <script src="topic-ui.js"></script>
   <script src="focus-core.js"></script>
@@ -247,6 +260,10 @@
   <script src="year-review-graphics.js"></script>
   <script src="year-review-ui.js"></script>
   <script src="recommendations-ui.js"></script>
+  <script src="rivals.js"></script>
+  <script src="race.js"></script>
+  <script src="squad-core.js"></script>
+  <script src="squad.js"></script>
   <script src="dashboard-runtime.js"></script>
   <script src="app.js"></script>
   <script src="update-ui.js"></script>

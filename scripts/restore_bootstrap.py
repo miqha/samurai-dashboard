@@ -23,16 +23,17 @@ def allowed_path(name, generated):
 
 def restore_bootstrap(root=ROOT):
     from build_standalone import main as build_standalone
-    from update_dashboard import GENERATED, TOPIC_GENERATED, _publish, validate_snapshot
+    from protocol_snapshot import ensure_protocols
+    from update_dashboard import GENERATED, DERIVED_GENERATED, _publish, validate_snapshot
 
     root = Path(root).resolve()
     archive = root / "bootstrap/snapshot.tar.gz"
     if not archive.exists():
         return {"restored": False, "reason": "no-bootstrap"}
     generated = set(GENERATED) - {"samurai-dashboard.html"}
-    # Old distributed seeds predate thematic sidecars. They remain valid:
-    # current code creates the new derived files from the bundled public texts.
-    required = generated - set(TOPIC_GENERATED)
+    # Current code can recreate topic tags and public protocols offline,
+    # including when the distributed seed predates these derived files.
+    required = generated - set(DERIVED_GENERATED)
     present = [name for name in required if (root / name).exists()]
     if len(present) == len(required):
         index = root / "index.html"
@@ -40,7 +41,8 @@ def restore_bootstrap(root=ROOT):
         if index.is_file() and 'topic-tags-data.js' in index.read_text(encoding="utf-8"):
             from topic_snapshot import ensure_topics
             topics_changed = ensure_topics(root)
-        if topics_changed or not (root / "samurai-dashboard.html").is_file():
+        protocols_changed = ensure_protocols(root)
+        if topics_changed or protocols_changed or not (root / "samurai-dashboard.html").is_file():
             build_standalone(root)
         return {"restored": False, "reason": "snapshot-present"}
     # Source caches alone may be present. Never combine an incomplete current
@@ -90,7 +92,7 @@ def restore_bootstrap(root=ROOT):
         history = json.loads((stage / "data/dashboard.json").read_text(encoding="utf-8"))
         validate_snapshot(stage, history, history["cutoff"])
         files = [name for name in expected if not (root / name).exists()]
-        files += [name for name in TOPIC_GENERATED if (stage / name).is_file() and name not in files]
+        files += [name for name in DERIVED_GENERATED if name not in files]
         files.append("samurai-dashboard.html")
         _publish(root, stage, files=files)
     return {"restored": True, "files": len(files), "cutoff": history["cutoff"]}
